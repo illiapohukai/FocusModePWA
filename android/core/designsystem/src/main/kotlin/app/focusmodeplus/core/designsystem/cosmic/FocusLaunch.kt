@@ -27,6 +27,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import app.focusmodeplus.core.designsystem.theme.Easings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -264,21 +265,30 @@ class FocusLaunchCoordinator(private val scope: CoroutineScope) {
 
     /** Cancels the launch at once (the start was rejected): every frame is settled again. */
     fun disarm() {
-        job?.cancel()
+        val previous = job
         job = null
+        previous?.cancel()
         clear()
     }
 
+    /**
+     * Restarts the clock. The new job is registered before the old one is cancelled and before the
+     * new one can run, so a cancelled clock's cleanup (which may run synchronously inside
+     * `cancel()` on an immediate dispatcher) never clears the launch that replaced it.
+     */
     private fun run(totalMs: Int) {
-        job?.cancel()
-        job = scope.launch {
+        val previous = job
+        val next = scope.launch(start = CoroutineStart.LAZY) {
             clock.snapTo(0f)
             try {
                 clock.animateTo(totalMs.toFloat(), tween(totalMs, easing = LinearEasing))
             } finally {
-                if (job == coroutineContext[Job]) clear()
+                if (job === coroutineContext[Job]) clear()
             }
         }
+        job = next
+        previous?.cancel()
+        next.start()
     }
 
     private fun clear() {

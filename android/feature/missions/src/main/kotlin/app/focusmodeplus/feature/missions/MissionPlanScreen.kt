@@ -27,7 +27,6 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -44,7 +43,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,6 +76,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
@@ -376,13 +376,16 @@ private fun RouteStep(
         StepState.NEEDS_REVIEW -> "Ergebnis offen"
         StepState.UPCOMING -> "noch offen"
     }
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+    Box(
+        Modifier.fillMaxWidth()
             .semantics { collectionItemInfo = CollectionItemInfo(index, 1, 0, 1) }
             .testTag("plan_step_$index"),
     ) {
-        // Route column: line above, node, line below.
-        Box(Modifier.width(36.dp).fillMaxHeight().clearAndSetSemantics { }, contentAlignment = Alignment.TopCenter) {
+        // Route column: line above, node, line below. It takes the card's height through
+        // matchParentSize (measured after the card), so no child is ever asked for intrinsics:
+        // the cards animate their size and must not be measured twice.
+        Box(Modifier.matchParentSize().clearAndSetSemantics { }) {
+        Box(Modifier.width(36.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
             Canvas(Modifier.fillMaxSize()) {
                 val x = size.width / 2f
                 val nodeY = 30.dp.toPx()
@@ -412,8 +415,8 @@ private fun RouteStep(
                 else Text("${index + 1}", style = MaterialTheme.typography.labelMedium, color = if (state == StepState.UPCOMING) FocusPalette.GraphiteSoft else Color.White)
             }
         }
-        Spacer(Modifier.width(Spacing.xs))
-        Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
+        }
+        Box(Modifier.fillMaxWidth().padding(start = 36.dp + Spacing.xs, top = 6.dp, bottom = 6.dp)) {
             if (current) {
                 CurrentStepCard(index, total, step, state, spoken, tone, canStart, callbacks, anchor)
             } else {
@@ -442,8 +445,11 @@ private fun CurrentStepCard(
     anchor: LaunchAnchor?,
 ) {
     val shape = RoundedCornerShape(26.dp)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = maxWidth < 300.dp
+    // Compact on 320 dp class windows. Read from the window, not BoxWithConstraints: the route row
+    // asks its children for intrinsic heights, which a SubcomposeLayout cannot answer.
+    val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val compact = windowWidth > 0.dp && windowWidth < 360.dp
+    Box(Modifier.fillMaxWidth()) {
         val tile = if (compact) 46.dp else 52.dp
         Column(
             Modifier.fillMaxWidth()

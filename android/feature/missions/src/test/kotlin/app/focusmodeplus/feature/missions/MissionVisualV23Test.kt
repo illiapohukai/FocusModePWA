@@ -119,8 +119,8 @@ class MissionVisualV23Test {
                 CompositionLocalProvider(LocalFocusLaunch provides launch) { MissionPlanScreen(planState(), {}, PlanCallbacks(onStart = { started++ })) }
             }
         }
-        rule.mainClock.autoAdvance = false
         rule.onNodeWithTag("mission_detail").performScrollToNode(hasTestTag("mission_start_step"))
+        rule.mainClock.autoAdvance = false // scroll first (as MissionFlowTest), then hold the launch clock
         rule.onNodeWithTag("mission_start_step").performClick()
         assertEquals(1, started) // the Session start never waits for the animation
         assertEquals(LaunchOrigin.MISSION, launch.source?.origin)
