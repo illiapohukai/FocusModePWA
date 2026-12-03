@@ -17,6 +17,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -198,6 +201,13 @@ object LaunchTimeline {
 
     /** Progress (0..1) of dust mote [i] at [tMs]: staggered pulls of 440 ms, ease-in. */
     fun dustProgress(i: Int, tMs: Float): Float = ramp(tMs, 8f * i, 440f, Easings.In::transform)
+
+    /**
+     * Soft edge of the travelling Core: 0 = its rectangular bounds fade out radially (the deep
+     * field must not read as a box while the Core is small over a half-washed screen), 1 = no
+     * mask. Fully open before the launch settles, so the last frames equal normal rendering.
+     */
+    fun coreMaskOpen(tMs: Float): Float = ramp(tMs, 880f, 300f)
 }
 
 /**
@@ -234,6 +244,10 @@ class FocusLaunchCoordinator(private val scope: CoroutineScope) {
 
     /** Milliseconds since [arm] (draw-phase reads only). */
     val elapsedMs: Float get() = clock.value
+
+    /** Soft-edge mask of the travelling Core (1 = none: settled, declined or reduced motion). */
+    fun coreMaskOpen(): Float =
+        if (source == null || reduced || declined) 1f else LaunchTimeline.coreMaskOpen(clock.value)
 
     fun frame(): LaunchFrame {
         val s = source ?: return LaunchFrame.Settled
@@ -357,10 +371,23 @@ fun Modifier.launchCoreLayer(launch: FocusLaunchCoordinator?, sceneCenter: () ->
         scaleX = s
         scaleY = s
         alpha = f.sphereAlpha
+        // The radial mask below blends within this layer only (offscreen while it is applied).
+        if (launch.coreMaskOpen() < 1f) compositingStrategy = CompositingStrategy.Offscreen
         val c = sceneCenter()
         if (c.isSpecified && f.sphereTravel < 1f) {
             translationX = (src.center.x - c.x) * (1f - f.sphereTravel)
             translationY = (src.center.y - c.y) * (1f - f.sphereTravel)
+        }
+    }.drawWithContent {
+        drawContent()
+        val open = launch.coreMaskOpen()
+        if (open < 1f) {
+            // Opaque around the sphere and its orbits, fading to [open] before the layer's edges.
+            val mask = Brush.radialGradient(
+                0f to Color.Black, 0.7f to Color.Black, 1f to Color.Black.copy(alpha = open),
+                center = center, radius = size.minDimension / 2f,
+            )
+            drawRect(mask, blendMode = BlendMode.DstIn)
         }
     }
 

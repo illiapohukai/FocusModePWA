@@ -82,6 +82,12 @@ ring 260–1120 (rotating −30° → 200°), digit travel 0–560 and light 220
 timer fade 620–960, meta rows from 900 ms + 40 ms each for 240 ms. Reduced: setup 0–170, wash 40–260,
 timer 60–260, meta 120–300, nothing else.
 
+While the Core is scaled down, a soft radial mask (`coreMaskOpen`, a `DstIn` gradient in the
+Core's own offscreen layer) keeps its rectangular bounds from reading as a box over the
+half-washed screen. It opens from 880 to 1180 ms, so the settled frames equal normal rendering;
+the offscreen layer exists only during that part of the launch and never with reduced motion or a
+declined launch.
+
 **Lifecycle:**
 
 | Step | Who | What |

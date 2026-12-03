@@ -42,6 +42,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -432,6 +434,7 @@ private fun RouteStep(
  * Schritt" pill (restrained green: this is the active state), the dark duration pill, the tools,
  * the optional "Warum dieser Schritt?" disclosure and the Mission-gradient start action.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CurrentStepCard(
     index: Int,
@@ -462,9 +465,11 @@ private fun CurrentStepCard(
                 .testTag("plan_current_step"),
         ) {
             Column(Modifier.semantics(mergeDescendants = true) { stateDescription = spoken; contentDescription = "Schritt ${index + 1} von $total: ${step.title}, ${step.durationMinutes} Minuten, $spoken" }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(state, tone)
-                    Spacer(Modifier.weight(1f).widthIn(min = Spacing.xs))
+                // Pills share a line and the duration sits right; on narrow cards with large text the
+                // duration wraps below instead of being squeezed (320 dp at 160 %).
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.heightIn(min = 30.dp), contentAlignment = Alignment.CenterStart) { StatusPill(state, tone) }
+                    Spacer(Modifier.weight(1f))
                     Row(
                         Modifier.heightIn(min = 30.dp).clip(Radii.pill).background(tone.base).padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,

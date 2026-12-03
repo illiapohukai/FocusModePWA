@@ -93,6 +93,11 @@ class DepthMotionV23Test {
         }
         assertEquals(1260, LaunchTimeline.total(reduced = false))
         assertEquals(300, LaunchTimeline.total(reduced = true))
+        // The Core's soft edge hides its bounds while it is small and is fully open before the
+        // launch settles, so the final frames equal normal rendering.
+        assertEquals(0f, LaunchTimeline.coreMaskOpen(480f))
+        assertEquals(1f, LaunchTimeline.coreMaskOpen(1200f))
+        assertEquals(1f, LaunchTimeline.coreMaskOpen(LaunchTimeline.TOTAL_MS.toFloat()))
     }
 
     @Test fun quickLaunchStartsOnTheSetupAndHandsTheDigitsToTheLiveTimer() {
@@ -118,8 +123,12 @@ class DepthMotionV23Test {
         var lastWash = -1f
         var lastSphere = -1f
         var lastSetup = 2f
+        var lastMask = -1f
         for (t in 0 until LaunchTimeline.TOTAL_MS step 10) {
             val f = LaunchTimeline.frameAt(t.toFloat(), false, LaunchOrigin.QUICK)
+            val mask = LaunchTimeline.coreMaskOpen(t.toFloat())
+            assertTrue("mask at $t", mask >= lastMask)
+            lastMask = mask
             assertTrue("wash at $t", f.wash >= lastWash)
             assertTrue("sphere at $t", f.sphereScale >= lastSphere - 1e-4f)
             assertTrue("setup at $t", f.setupAlpha <= lastSetup)
