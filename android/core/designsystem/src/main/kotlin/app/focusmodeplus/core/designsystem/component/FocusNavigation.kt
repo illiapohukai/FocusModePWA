@@ -1,6 +1,15 @@
 package app.focusmodeplus.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.stateDescription
+import app.focusmodeplus.core.designsystem.theme.Easings
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -15,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +77,13 @@ data class NavDestinationItem(val key: String, val label: String, val icon: Imag
  * Labels share one fitted size: the longest label is measured once and every label uses the same
  * size, so nothing clips at 320 dp or large font scales and the row stays visually even. The full
  * label always stays in semantics.
+ *
+ * v23 geometry (the Plus clipping fix): the capsule is drawn as its own background layer, the
+ * items sit in an unclipped row on top of it, and the Plus is a separate layer above both. The
+ * component reserves [NavGeometry.plusRaise] above the capsule, so the raised circle lies inside
+ * the component's own bounds: nothing clips it, its whole circle is the touch target and its
+ * shadow and press glow are never cut. [plusExpanded] turns the Plus into the open state while its
+ * sheet is shown (the symbol rotates to a close mark).
  */
 @Composable
 fun FloatingBottomBar(
@@ -77,6 +92,8 @@ fun FloatingBottomBar(
     onSelect: (String) -> Unit,
     onPlus: () -> Unit,
     modifier: Modifier = Modifier,
+    plusExpanded: Boolean = false,
+    plusFocusRequester: FocusRequester? = null,
 ) {
     require(items.size == 4)
     val shape = Radii.pill
@@ -87,22 +104,34 @@ fun FloatingBottomBar(
         val barWidth = minOf(maxWidth, 480.dp)
         val itemWidth = navItemWidth(barWidth)
         val labelStyle = rememberFittedNavLabelStyle(items.map { it.label }, itemWidth - 6.dp)
-        Row(
-            Modifier
-                .testTag("bottom_nav")
-                .width(barWidth)
-                .heightIn(min = NavGeometry.barHeight)
-                .shadow(Elevation.nav, shape, ambientColor = FocusPalette.Shadow.copy(alpha = 0.14f), spotColor = FocusPalette.Shadow.copy(alpha = 0.2f))
-                .clip(shape)
-                .background(FocusPalette.SurfaceGlass)
-                .border(BorderStroke(1.dp, Color(0x1C2D231E)), shape)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.take(2).forEach { NavItem(it, it.key == selectedKey, onSelect, labelStyle, Modifier.weight(1f)) }
-            Box(Modifier.width(PLUS_SLOT), contentAlignment = Alignment.Center) { PlusButton(onPlus, Modifier.offset(y = (-12).dp)) }
-            items.drop(2).forEach { NavItem(it, it.key == selectedKey, onSelect, labelStyle, Modifier.weight(1f)) }
+        Box(Modifier.width(barWidth).testTag("bottom_nav_frame")) {
+            Box(Modifier.fillMaxWidth().padding(top = NavGeometry.plusRaise).testTag("bottom_nav")) {
+                // Layer 1: the capsule (shadow, glass surface, hairline). Clipped on its own only.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .shadow(Elevation.nav, shape, ambientColor = FocusPalette.Shadow.copy(alpha = 0.14f), spotColor = FocusPalette.Shadow.copy(alpha = 0.2f))
+                        .clip(shape)
+                        .background(FocusPalette.SurfaceGlass)
+                        .border(BorderStroke(1.dp, Color(0x1C2D231E)), shape)
+                        .clearAndSetSemantics { },
+                )
+                // Layer 2: the four roots, unclipped (the Plus slot stays free in the middle).
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = NavGeometry.barHeight)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items.take(2).forEach { NavItem(it, it.key == selectedKey, onSelect, labelStyle, Modifier.weight(1f)) }
+                    Spacer(Modifier.width(PLUS_SLOT))
+                    items.drop(2).forEach { NavItem(it, it.key == selectedKey, onSelect, labelStyle, Modifier.weight(1f)) }
+                }
+            }
+            // Layer 3: the raised Plus, above the capsule and inside this component's bounds.
+            PlusButton(onPlus, plusExpanded, Modifier.align(Alignment.TopCenter), plusFocusRequester)
         }
     }
 }
@@ -165,21 +194,60 @@ private fun NavItem(item: NavDestinationItem, selected: Boolean, onSelect: (Stri
     }
 }
 
+/**
+ * The central Plus action: a complete 56 dp circle with a 4 dp cream ring, a violet gradient and a
+ * violet shadow. A press compresses it slightly and lifts its glow; while its sheet is open the
+ * symbol turns into a close mark (45°). The whole circle is the touch target (≥ 48 dp) and the
+ * ripple is bounded to the circle.
+ */
 @Composable
-private fun PlusButton(onPlus: () -> Unit, modifier: Modifier = Modifier) {
+private fun PlusButton(onPlus: () -> Unit, expanded: Boolean, modifier: Modifier = Modifier, focusRequester: FocusRequester? = null) {
+    val motion = LocalMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(motion.instant, easing = Easings.Standard), label = "plusScale")
+    val glow by animateFloatAsState(if (pressed || expanded) 1f else 0f, tween(motion.fast), label = "plusGlow")
+    val rotation by animateFloatAsState(if (expanded) 45f else 0f, tween(motion.normal, easing = Easings.Standard), label = "plusRotation")
     Box(
         modifier
-            .size(NavGeometry.plusSize)
-            .shadow(12.dp, CircleShape, ambientColor = FocusPalette.Purple.copy(alpha = 0.3f), spotColor = FocusPalette.Purple.copy(alpha = 0.36f))
-            .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(FocusPalette.PurpleBright, FocusPalette.Purple, FocusPalette.PurpleDeep)))
-            .border(BorderStroke(4.dp, FocusPalette.Surface), CircleShape)
-            .selectable(selected = false, role = Role.Button, onClick = onPlus)
-            .semantics { contentDescription = "Neu starten" }
-            .testTag("nav_plus"),
+            .size(NavGeometry.plusSize + PLUS_GLOW_MARGIN * 2)
+            .drawBehind {
+                // Press/open glow: a soft violet halo around the circle (decorative, transform-free).
+                if (glow > 0f) {
+                    drawCircle(
+                        Brush.radialGradient(
+                            0.55f to FocusPalette.PurpleBright.copy(alpha = 0.34f * glow),
+                            1f to Color.Transparent,
+                            center = center, radius = size.minDimension / 2f,
+                        ),
+                        radius = size.minDimension / 2f,
+                    )
+                }
+            },
         contentAlignment = Alignment.Center,
-    ) { Icon(FocusIcons.Plus, null, tint = Color.White, modifier = Modifier.size(26.dp)) }
+    ) {
+        Box(
+            Modifier
+                .size(NavGeometry.plusSize)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .shadow(12.dp, CircleShape, ambientColor = FocusPalette.Purple.copy(alpha = 0.3f), spotColor = FocusPalette.Purple.copy(alpha = 0.36f))
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(FocusPalette.PurpleBright, FocusPalette.Purple, FocusPalette.PurpleDeep)))
+                .border(BorderStroke(4.dp, FocusPalette.Surface), CircleShape)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .selectable(selected = false, interactionSource = interaction, indication = ripple(bounded = true), role = Role.Button, onClick = onPlus)
+                .semantics {
+                    contentDescription = "Neu starten"
+                    stateDescription = if (expanded) "Startmenü geöffnet" else "Startmenü geschlossen"
+                }
+                .testTag("nav_plus"),
+            contentAlignment = Alignment.Center,
+        ) { Icon(FocusIcons.Plus, null, tint = Color.White, modifier = Modifier.size(26.dp).graphicsLayer { rotationZ = rotation }) }
+    }
 }
+
+/** Room around the Plus circle for its press glow (inside the component, so nothing clips it). */
+private val PLUS_GLOW_MARGIN = 6.dp
 
 /** Wide windows (tablet, landscape, unfolded): the same destinations as a floating rail. */
 @Composable
@@ -189,6 +257,8 @@ fun FloatingNavRail(
     onSelect: (String) -> Unit,
     onPlus: () -> Unit,
     modifier: Modifier = Modifier,
+    plusExpanded: Boolean = false,
+    plusFocusRequester: FocusRequester? = null,
 ) {
     val shape = Radii.xl
     Column(
@@ -205,7 +275,7 @@ fun FloatingNavRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        Box(Modifier.padding(top = Spacing.md, bottom = Spacing.sm)) { PlusButton(onPlus) }
+        Box(Modifier.padding(top = Spacing.md, bottom = Spacing.sm)) { PlusButton(onPlus, plusExpanded, focusRequester = plusFocusRequester) }
         val labelStyle = rememberFittedNavLabelStyle(items.map { it.label }, 64.dp)
         items.forEach { NavItem(it, it.key == selectedKey, onSelect, labelStyle, Modifier.fillMaxWidth()) }
     }

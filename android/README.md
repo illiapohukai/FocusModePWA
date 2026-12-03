@@ -1,10 +1,12 @@
-# Focus Mode+ — Android (v22 Identity & Security Hardening)
+# Focus Mode+ — Android (v23 Visual Depth & Motion Polish)
 
 A native Android app for Focus Mode+, written in Kotlin with Jetpack Compose. It is **not** a
 WebView, a Trusted Web Activity or a wrapper around the PWA. The PWA in the repository root is
 unchanged and stays the reference for product terms, Mission and Session behavior, timer semantics,
 History, Recovery, colors, typography, the Cosmic Core identity, backups and the AI Worker contract.
 
+- v23 visual depth & motion: [audit](docs/visual-motion-audit-v23.md) · [motion system](docs/motion-system-v23.md) ·
+  [device visual validation (pending)](docs/device-visual-validation-v23.md)
 - [Application identity v22](docs/application-identity-v22.md): `app.focusmodeplus` / `app.focusmodeplus.debug`, consequences, migration path
 - v22 security: [threat model](docs/security/threat-model-v22.md) · [MASVS self-assessment](docs/security/masvs-assessment-v22.md) ·
   [test plan & report](docs/security/security-test-plan-v22.md) · [findings](docs/security/security-findings-v22.md) ·
@@ -137,6 +139,35 @@ Home → Quick Focus setup → active Focus Session → Result → History, pers
 
 Also implemented: Scheduled Focus (list and editor), Settings, Permission Center, distracting-app
 selection, Daten & Backup (export, import, full deletion).
+
+## v23 Visual Depth & Motion Polish
+
+Visual and motion work only: no product logic, data model, Room schema, sync, Rules, Worker,
+permission or application-ID change.
+
+- **Plus**: layered bottom navigation; the Plus circle rises 16 dp above the capsule inside its own
+  frame, so it is never clipped (asserted at 360 dp and at 320 dp / 160 %). One start sheet,
+  staggered rows, focus returns to Plus for keyboard and TalkBack users.
+- **Mission Plan**: the current step is the PWA's warm Mission card (status and duration pills,
+  gradient number tile, "Du brauchst" tools, "Warum dieser Schritt?", gradient start button).
+  Future steps recede (alpha, scale, offset, and subtle blur only on capable tiers, never with
+  reduced motion); completed steps stay readable; an opened step becomes sharp.
+- **Creation calendar**: the planner, start mode and rhythm expand and collapse; months slide; the
+  preparation range is one continuous band with a start ring and a filled deadline, and TalkBack
+  names every state. The selection survives closing the planner.
+- **Generation**: the pixel operator renders at whole multiples of its frame (`FilterQuality.None`)
+  on a lit floor.
+- **Focus launch**: Quick Focus and Mission Focus hand over to the Cosmic Core in one coordinated
+  1.26 s transition (300 ms of fades with reduced motion), ported from the PWA's
+  `animateQuickFocusLaunch`. The Session starts immediately; the animation never delays it, never
+  creates a second timer or Session owner, and falls back to a short fade for Recovery or a
+  non-fresh Session.
+- **Shared system**: depth levels (`theme/Depth.kt`), motion tokens and easings
+  (`theme/Tokens.kt`), `Reveal`/`FocusSheet` (`component/Motion.kt`), the launch coordinator
+  (`cosmic/FocusLaunch.kt`). Only the single-Mission Home hero glows.
+- **Verification**: JVM and Robolectric tests plus deterministic screenshots (`v23_*`). No
+  physical device or emulator was used and no frame rate was measured; see
+  [device visual validation](docs/device-visual-validation-v23.md).
 
 ## v22 Identity & Security Hardening
 
@@ -424,7 +455,7 @@ frames, never up. Session timing never depends on it. See [performance](docs/per
 
 ## Testing
 
-`./gradlew testDebugUnitTest :core:domain:test` runs the JVM suite (v22: 513 tests; v21: 451; v20: 364; v19.1: 299) (domain rules, Room DAO,
+`./gradlew testDebugUnitTest :core:domain:test` runs the JVM suite (v23: 548 tests; v22: 513; v21: 451; v20: 364; v19.1: 299) (domain rules, Room DAO,
 relationships, transactions, rollback and the 1→2 and 2→3 migrations, DataStore defaults and
 migration, the Session owner incl. process recreation and reboot, the reminder scheduler,
 notifications under Robolectric, protection gateways, the Worker client against MockWebServer,
@@ -451,6 +482,12 @@ deep-link adversarial cases, route tags, the photo pipeline, network boundary, m
 storage policy), 30 adversarial Rules tests (70 in total) and the CI `security` job with
 `scripts/security/` (APK and merged-manifest audit, source audit, OSV and npm advisories, a
 machine-readable summary); see [the v22 test plan](docs/security/security-test-plan-v22.md).
+v23 adds 35 tests: the depth and receding policy, motion tokens, the launch timeline and the
+calendar range (`DepthMotionV23Test`), Plus geometry, calendar semantics, month change and the
+launch clock (`MotionV23ComposeTest`), the Mission Plan hierarchy, disclosure, receding steps,
+tiers and the operator scale (`MissionVisualV23Test`), arming the launch from Quick Focus
+(`QuickFocusLaunchV23Test`), launch attach and fallback on the Focus screen
+(`FocusLaunchV23Test`) and Plus focus return (`NavigationMotionV23Test`), with `v23_*` screenshots.
 There are no instrumented or emulator tests yet; the physical-device checklist is
 [device-smoke-test.md](docs/device-smoke-test.md).
 

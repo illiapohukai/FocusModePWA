@@ -41,6 +41,9 @@ import javax.inject.Inject
 
 enum class FocusPhase { LOADING, RUNNING, FROZEN, ENDED }
 
+/** PWA launch freshness: only a Session started within 2.5 s plays the Cosmic Core launch. */
+internal const val LAUNCH_FRESH_MS = 2_500L
+
 data class EndSheetState(val barrier: EndBarrier, val secondsWaited: Int, val note: EndNote?, val countedMinutes: Int) {
     val canConfirm: Boolean get() = barrier.canConfirm(secondsWaited, note)
     val secondsLeft: Int get() = (barrier.delaySeconds - secondsWaited).coerceAtLeast(0)
@@ -64,6 +67,9 @@ data class FocusUiState(
     val plannedMinutes: Int = 0,
     val frozenByRestart: Boolean = false,
     val endSheet: EndSheetState? = null,
+    /** Display only (v23 launch): a Mission Session, and one started moments ago (PWA freshness rule). */
+    val missionSession: Boolean = false,
+    val freshStart: Boolean = false,
 )
 
 sealed interface FocusEvent {
@@ -171,6 +177,8 @@ class FocusViewModel @Inject constructor(
             monitoringLabel = monitoring,
             plannedMinutes = s.plannedMinutes,
             endSheet = sheet?.copy(countedMinutes = r.countedMinutes),
+            missionSession = s.type == SessionType.MISSION,
+            freshStart = r.elapsedMs in 0 until LAUNCH_FRESH_MS,
         )
     }
 

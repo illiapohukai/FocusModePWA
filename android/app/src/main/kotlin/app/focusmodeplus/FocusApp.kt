@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.navigation.NavBackStackEntry
@@ -24,7 +25,17 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
+import app.focusmodeplus.core.designsystem.component.FocusSheet
+import app.focusmodeplus.core.designsystem.component.Reveal
+import kotlinx.coroutines.launch
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -56,6 +67,9 @@ import androidx.navigation.compose.rememberNavController
 import app.focusmodeplus.core.designsystem.component.FloatingBottomBar
 import app.focusmodeplus.core.designsystem.component.FloatingNavRail
 import app.focusmodeplus.core.designsystem.component.NavDestinationItem
+import app.focusmodeplus.core.designsystem.cosmic.FocusLaunchCoordinator
+import app.focusmodeplus.core.designsystem.cosmic.LaunchTimeline
+import app.focusmodeplus.core.designsystem.cosmic.LocalFocusLaunch
 import app.focusmodeplus.core.designsystem.component.NavigationRow
 import app.focusmodeplus.core.designsystem.icon.FocusIcons
 import app.focusmodeplus.core.designsystem.theme.FocusPalette
@@ -96,6 +110,7 @@ import app.focusmodeplus.feature.reminders.SchedulesDestination
 import app.focusmodeplus.feature.reminders.scheduleScreens
 import app.focusmodeplus.feature.result.ResultActions
 import app.focusmodeplus.feature.result.ResultDestination
+import app.focusmodeplus.feature.quickfocus.QuickFocusDestination
 import app.focusmodeplus.feature.result.navigateToResult
 import app.focusmodeplus.feature.result.resultScreen
 import app.focusmodeplus.feature.settings.AccountDestination
@@ -146,10 +161,18 @@ private fun NavHostController.navigateRoot(root: Root) {
  * Focus environment fading and settling in. Reduced motion keeps only short fades. Only
  * opacity and transforms animate; navigation never waits for an animation.
  */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.routeEnter(motion: MotionTokens, pop: Boolean): EnterTransition {
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.routeEnter(motion: MotionTokens, pop: Boolean, launch: FocusLaunchCoordinator? = null): EnterTransition {
     val to = targetState.destination
-    val betweenRoots = initialState.destination.root() != null && to.root() != null
+    val from = initialState.destination
+    val betweenRoots = from.root() != null && to.root() != null
     return when {
+        // v23: an armed launch owns the Focus entrance (wash, Core, digits); no second motion owner.
+        to.hasRoute<FocusDestination>() && launch?.active == true -> EnterTransition.None
+        // v23 Result: settles out of the Focus environment instead of sliding in like a flow screen.
+        to.hasRoute<ResultDestination>() && from.hasRoute<FocusDestination>() ->
+            if (motion.reduced) fadeIn(tween(motion.normal))
+            else fadeIn(tween(motion.emphasized, delayMillis = motion.instant, easing = Easings.Standard)) +
+                scaleIn(tween(motion.emphasized + motion.fast, delayMillis = motion.instant, easing = Easings.Settle), initialScale = 0.97f)
         motion.reduced || betweenRoots -> fadeIn(tween(motion.fast))
         to.hasRoute<FocusDestination>() -> fadeIn(tween(motion.normal)) + scaleIn(tween(motion.focusEnter, easing = Easings.Standard), initialScale = 0.96f)
         else -> fadeIn(tween(motion.normal, easing = Easings.Standard)) +
@@ -157,9 +180,22 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.routeEnter(motion:
     }
 }
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.routeExit(motion: MotionTokens, pop: Boolean): ExitTransition {
-    val betweenRoots = initialState.destination.root() != null && targetState.destination.root() != null
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.routeExit(motion: MotionTokens, pop: Boolean, launch: FocusLaunchCoordinator? = null): ExitTransition {
+    val from = initialState.destination
+    val to = targetState.destination
+    val betweenRoots = from.root() != null && to.root() != null
     return when {
+        // v23 launch: the source screen stays in place under the Focus wash (it fades its own setup
+        // and contracts its face from the shared clock), then leaves once the wash has covered it.
+        to.hasRoute<FocusDestination>() && launch?.active == true &&
+            (from.hasRoute<QuickFocusDestination>() || from.hasRoute<MissionDetailDestination>()) -> {
+            val washEnd = if (launch.reduced) 260 else 750
+            fadeOut(tween(motion.fast, delayMillis = (washEnd - launch.elapsedMs.toInt()).coerceIn(0, LaunchTimeline.TOTAL_MS)))
+        }
+        // v23 Result: the Focus environment recedes (a short fade and a slight lift), never slides.
+        from.hasRoute<FocusDestination>() && to.hasRoute<ResultDestination>() ->
+            if (motion.reduced) fadeOut(tween(motion.fast))
+            else fadeOut(tween(motion.normal, easing = Easings.Exit)) + scaleOut(tween(motion.normal, easing = Easings.Exit), targetScale = 1.02f)
         motion.reduced || betweenRoots -> fadeOut(tween(motion.fast))
         else -> fadeOut(tween(motion.fast, easing = Easings.Exit)) +
             slideOutHorizontally(tween(motion.normal, easing = Easings.Exit)) { w -> (if (pop) w else -w) / 14 }
@@ -207,6 +243,12 @@ fun FocusApp(appViewModel: AppViewModel, window: Window) {
     val onFocus = backStack?.destination?.hasRoute<FocusDestination>() == true
     var showStartSheet by rememberSaveable { mutableStateOf(false) }
     var routedExistingSession by rememberSaveable { mutableStateOf(false) }
+    val plusFocus = remember { FocusRequester() }
+    // v23: one launch clock per window, outliving the source and Focus screens it coordinates.
+    val launchScope = rememberCoroutineScope()
+    val launch = remember(launchScope) { FocusLaunchCoordinator(launchScope) }
+    val inputMode = LocalInputModeManager.current
+    val context = LocalContext.current
     val density = LocalDensity.current
     val wide = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
 
@@ -248,17 +290,19 @@ fun FocusApp(appViewModel: AppViewModel, window: Window) {
     )
     val openQuickFocus = { if (session.activeSession != null) nav.openSession() else nav.navigateToQuickFocus() }
 
+    CompositionLocalProvider(LocalFocusLaunch provides launch) {
     Row(Modifier.fillMaxSize()) {
         if (barVisible && wide) {
             FloatingNavRail(NAV_ITEMS, currentRoot?.key, { key -> nav.navigateRoot(Root.entries.first { it.key == key }) }, { showStartSheet = true },
-                Modifier.windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars))
+                Modifier.windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars),
+                plusExpanded = showStartSheet, plusFocusRequester = plusFocus)
         }
         Box(Modifier.weight(1f).fillMaxSize()) {
             val motion = LocalMotion.current
             NavHost(
                 nav, startDestination = HomeDestination, modifier = Modifier.fillMaxSize(),
-                enterTransition = { routeEnter(motion, pop = false) },
-                exitTransition = { routeExit(motion, pop = false) },
+                enterTransition = { routeEnter(motion, pop = false, launch) },
+                exitTransition = { routeExit(motion, pop = false, launch) },
                 popEnterTransition = { routeEnter(motion, pop = true) },
                 popExitTransition = { routeExit(motion, pop = true) },
             ) {
@@ -333,6 +377,7 @@ fun FocusApp(appViewModel: AppViewModel, window: Window) {
                 FloatingBottomBar(
                     NAV_ITEMS, currentRoot?.key, { key -> nav.navigateRoot(Root.entries.first { it.key == key }) }, { showStartSheet = true },
                     Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars),
+                    plusExpanded = showStartSheet, plusFocusRequester = plusFocus,
                 )
             }
             SnackbarHost(
@@ -342,19 +387,44 @@ fun FocusApp(appViewModel: AppViewModel, window: Window) {
             )
         }
     }
+    }
 
     if (showStartSheet) {
-        ModalBottomSheet(onDismissRequest = { showStartSheet = false }, containerColor = FocusPalette.Surface) {
+        // v23: the shared sheet (aubergine dim, vertical rise, staggered rows). A choice navigates at
+        // once and the sheet then slides away; navigation never waits for the animation.
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
+        fun choose(action: () -> Unit) {
+            action()
+            scope.launch { sheetState.hide() }.invokeOnCompletion { showStartSheet = false }
+        }
+        FocusSheet(onDismissRequest = { showStartSheet = false }, sheetState = sheetState, modifier = Modifier.testTag("start_sheet")) {
             Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal).padding(bottom = Spacing.xl)) {
-                Text("Was möchtest du starten?", style = MaterialTheme.typography.headlineSmall, color = FocusPalette.Graphite, modifier = Modifier.semantics { heading() })
+                Reveal(0) { Text("Was möchtest du starten?", style = MaterialTheme.typography.headlineSmall, color = FocusPalette.Graphite, modifier = Modifier.semantics { heading() }) }
+                var row = 1
                 if (session.activeSession != null) {
-                    NavigationRow("Aktive Sitzung öffnen", { showStartSheet = false; nav.openSession() }, subtitle = "Deine Fokus-Sitzung läuft", icon = FocusIcons.Clock)
+                    Reveal(row++) { NavigationRow("Aktive Sitzung öffnen", { choose { nav.openSession() } }, subtitle = "Deine Fokus-Sitzung läuft", icon = FocusIcons.Clock) }
                 }
-                NavigationRow("Quick Focus", { showStartSheet = false; openQuickFocus() }, subtitle = "Sofort fokussieren, 5–60 Minuten", icon = FocusIcons.Play)
-                NavigationRow("Missionen", { showStartSheet = false; nav.navigateRoot(Root.MISSIONS) }, subtitle = "Nächsten Missionsschritt starten", icon = FocusIcons.Target)
-                NavigationRow("Neue Mission", { showStartSheet = false; nav.navigateToMissionCreate() }, subtitle = "Ziel beschreiben, AI plant die Schritte", icon = FocusIcons.Sparkle)
-                NavigationRow("Geplanter Fokus", { showStartSheet = false; nav.navigate(ScheduleEditorDestination(null)) }, subtitle = "Feste Fokuszeit mit Erinnerung", icon = FocusIcons.Calendar)
+                Reveal(row++) { NavigationRow("Quick Focus", { choose { openQuickFocus() } }, subtitle = "Sofort fokussieren, 5–60 Minuten", icon = FocusIcons.Play) }
+                Reveal(row++) { NavigationRow("Missionen", { choose { nav.navigateRoot(Root.MISSIONS) } }, subtitle = "Nächsten Missionsschritt starten", icon = FocusIcons.Target) }
+                Reveal(row++) { NavigationRow("Neue Mission", { choose { nav.navigateToMissionCreate() } }, subtitle = "Ziel beschreiben, AI plant die Schritte", icon = FocusIcons.Sparkle) }
+                Reveal(row) { NavigationRow("Geplanter Fokus", { choose { nav.navigate(ScheduleEditorDestination(null)) } }, subtitle = "Feste Fokuszeit mit Erinnerung", icon = FocusIcons.Calendar) }
             }
         }
     }
+    // Focus returns to the Plus action once its sheet has closed (keyboard and TalkBack users).
+    var sheetWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(showStartSheet) {
+        if (showStartSheet) sheetWasOpen = true
+        else if (sheetWasOpen) {
+            sheetWasOpen = false
+            if (shouldRestoreFocus(inputMode.inputMode, accessibilityTouchExploration(context))) runCatching { plusFocus.requestFocus() }
+        }
+    }
 }
+
+/** Focus restoration is for keyboard and screen-reader users; touch users get no focus highlight. */
+internal fun shouldRestoreFocus(mode: InputMode, touchExploration: Boolean): Boolean = mode == InputMode.Keyboard || touchExploration
+
+private fun accessibilityTouchExploration(context: android.content.Context): Boolean =
+    context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true

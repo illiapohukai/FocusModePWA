@@ -1,5 +1,41 @@
 package app.focusmodeplus.feature.missions
 
+import app.focusmodeplus.core.designsystem.theme.rememberVisualQuality
+import app.focusmodeplus.core.designsystem.theme.depthShadow
+import app.focusmodeplus.core.designsystem.theme.ambientGlow
+import app.focusmodeplus.core.designsystem.theme.TouchTarget
+import app.focusmodeplus.core.designsystem.theme.StepRecede
+import app.focusmodeplus.core.designsystem.theme.RecedeStyle
+import app.focusmodeplus.core.designsystem.theme.LocalMotion
+import app.focusmodeplus.core.designsystem.theme.LabelType
+import app.focusmodeplus.core.designsystem.theme.Easings
+import app.focusmodeplus.core.designsystem.theme.DepthLevel
+import app.focusmodeplus.core.designsystem.cosmic.launchSetupLayer
+import app.focusmodeplus.core.designsystem.cosmic.LocalFocusLaunch
+import app.focusmodeplus.core.designsystem.cosmic.LaunchSource
+import app.focusmodeplus.core.designsystem.cosmic.LaunchOrigin
+import app.focusmodeplus.core.designsystem.cosmic.LaunchAnchor
+import app.focusmodeplus.core.designsystem.component.lerpColor
+import app.focusmodeplus.core.designsystem.component.MissionButton
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -65,7 +101,6 @@ import app.focusmodeplus.core.designsystem.component.AubergineSurface
 import app.focusmodeplus.core.designsystem.component.EmptyState
 import app.focusmodeplus.core.designsystem.component.FocusCard
 import app.focusmodeplus.core.designsystem.component.FocusTopBar
-import app.focusmodeplus.core.designsystem.component.PrimaryButton
 import app.focusmodeplus.core.designsystem.component.ReadableWidth
 import app.focusmodeplus.core.designsystem.component.SecondaryButton
 import app.focusmodeplus.core.designsystem.icon.FocusIcons
@@ -92,13 +127,14 @@ data class MissionDetailActions(
 @Composable
 fun MissionPlanRoute(actions: MissionDetailActions, snackbar: SnackbarHostState, viewModel: MissionDetailViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val launch = LocalFocusLaunch.current
     LaunchedEffect(viewModel) {
         viewModel.events.collect { e ->
             when (e) {
                 MissionDetailEvent.OpenSession -> actions.onOpenSession()
                 is MissionDetailEvent.OpenResult -> actions.onOpenResult(e.sessionId)
                 MissionDetailEvent.Closed -> actions.onBack()
-                is MissionDetailEvent.Message -> snackbar.showSnackbar(e.text)
+                is MissionDetailEvent.Message -> { launch?.disarm(); snackbar.showSnackbar(e.text) }
             }
         }
     }
@@ -134,9 +170,25 @@ fun MissionPlanScreen(state: MissionDetailUiState, onBack: () -> Unit, callbacks
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var confirmArchive by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
+    // PWA `toggleFutureStepV81`: one future step may be opened at a time; it is shown sharp.
+    var openedStep by rememberSaveable { mutableStateOf(-1) }
+    // v23 launch: "Schritt starten" arms the Cosmic Core transition from the step's number tile,
+    // then starts the step exactly as before; the Plan fades as one surface under the Focus wash.
+    val launch = LocalFocusLaunch.current
+    val reduced = LocalMotion.current.reduced
+    val anchor = remember { LaunchAnchor() }
+    val startStep = {
+        val tone = state.item?.let { MissionTones.of(it.theme) }
+        if (tone != null && anchor.ready && state.canStartCurrent && !state.busy) {
+            val minutes = state.mission?.currentStep?.durationMinutes ?: 25
+            launch?.arm(LaunchSource(LaunchOrigin.MISSION, anchor.center, anchor.size, accent = tone.accentStrong, energy = (minutes / 60f).coerceIn(0f, 1f)), reduced)
+        }
+        callbacks.onStart()
+    }
+    val stepCallbacks = callbacks.copy(onStart = startStep)
     ReadableWidth(Modifier.fillMaxSize().background(FocusPalette.Cream)) {
         LazyColumn(
-            Modifier.fillMaxSize().systemBarsPadding().testTag("mission_detail"),
+            Modifier.fillMaxSize().launchSetupLayer(launch, LaunchOrigin.MISSION).systemBarsPadding().testTag("mission_detail"),
             contentPadding = PaddingValues(start = Spacing.screenHorizontal, end = Spacing.screenHorizontal, top = Spacing.sm, bottom = Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
@@ -164,11 +216,20 @@ fun MissionPlanScreen(state: MissionDetailUiState, onBack: () -> Unit, callbacks
                 }
             }
             item {
+                val currentIndex = m.steps.indexOfFirst { (state.stepStates[it.id] ?: StepState.UPCOMING).isCurrent }
+                val quality = rememberVisualQuality()
                 Column(Modifier.semantics { collectionInfo = CollectionInfo(m.steps.size, 1) }) {
                     m.steps.forEachIndexed { i, step ->
+                        val stepState = state.stepStates[step.id] ?: StepState.UPCOMING
+                        val recede = StepRecede.style(
+                            distance = if (currentIndex < 0) 0 else kotlin.math.abs(i - currentIndex),
+                            completed = stepState == StepState.COMPLETED, opened = openedStep == i, quality = quality, reducedMotion = reduced,
+                        )
                         RouteStep(
-                            index = i, total = m.steps.size, step = step, state = state.stepStates[step.id] ?: StepState.UPCOMING, tone = tone,
-                            canStart = state.canStartCurrent && !state.busy, callbacks = callbacks,
+                            index = i, total = m.steps.size, step = step, state = stepState, tone = tone,
+                            canStart = state.canStartCurrent && !state.busy, callbacks = stepCallbacks,
+                            recede = recede, opened = openedStep == i, onToggle = { openedStep = if (openedStep == i) -1 else i },
+                            anchor = anchor,
                         )
                     }
                 }
@@ -286,13 +347,28 @@ private fun Meta(label: String, value: String, modifier: Modifier) {
     }
 }
 
+private val StepState.isCurrent: Boolean get() = this == StepState.CURRENT || this == StepState.IN_PROGRESS || this == StepState.NEEDS_REVIEW
+
 /**
  * One stop on the plotted route: a node on a continuous line, then the step. The current step is
- * the dominant card with its action; completed and future steps stay compact.
+ * the dominant card with its action (v23: the PWA's light Mission card); completed steps stay
+ * readable and future steps recede by distance ([StepRecede]) unless the user opens one.
  */
 @Composable
-private fun RouteStep(index: Int, total: Int, step: MissionStep, state: StepState, tone: MissionTone, canStart: Boolean, callbacks: PlanCallbacks) {
-    val current = state == StepState.CURRENT || state == StepState.IN_PROGRESS || state == StepState.NEEDS_REVIEW
+private fun RouteStep(
+    index: Int,
+    total: Int,
+    step: MissionStep,
+    state: StepState,
+    tone: MissionTone,
+    canStart: Boolean,
+    callbacks: PlanCallbacks,
+    recede: RecedeStyle = RecedeStyle.None,
+    opened: Boolean = false,
+    onToggle: () -> Unit = {},
+    anchor: LaunchAnchor? = null,
+) {
+    val current = state.isCurrent
     val spoken = when (state) {
         StepState.COMPLETED -> "erledigt"
         StepState.CURRENT -> "aktueller Schritt"
@@ -339,63 +415,254 @@ private fun RouteStep(index: Int, total: Int, step: MissionStep, state: StepStat
         Spacer(Modifier.width(Spacing.xs))
         Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
             if (current) {
-                AubergineSurface(Modifier.fillMaxWidth().testTag("plan_current_step"), tone = tone, contentPadding = PaddingValues(18.dp)) {
-                    Column(Modifier.semantics(mergeDescendants = true) { stateDescription = spoken; contentDescription = "Schritt ${index + 1} von $total: ${step.title}, ${step.durationMinutes} Minuten, $spoken" }) {
-                        Text(
-                            when (state) {
-                                StepState.IN_PROGRESS -> "LÄUFT GERADE"
-                                StepState.NEEDS_REVIEW -> "ERGEBNIS OFFEN"
-                                else -> "NÄCHSTER SCHRITT · ${index + 1} VON $total"
-                            },
-                            style = MaterialTheme.typography.labelSmall, color = tone.accent,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(step.title, style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        if (step.task.isNotBlank()) Text(step.task, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f))
-                        Text("ca. ${step.durationMinutes} Min.", style = MaterialTheme.typography.labelMedium, color = tone.accent, modifier = Modifier.padding(top = 4.dp))
-                    }
-                    if (step.requiredTools.isNotEmpty()) {
-                        // PWA `mp-tools` ("Du brauchst"): the Worker's tools for this step, text only.
-                        Spacer(Modifier.height(Spacing.sm))
-                        Column(Modifier.semantics(mergeDescendants = true) {}.testTag("plan_step_tools")) {
-                            Text("DU BRAUCHST", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = tone.accent)
-                            Spacer(Modifier.height(4.dp))
-                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                step.requiredTools.forEach {
-                                    Text(it, style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.clip(Radii.pill).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 5.dp))
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(Spacing.sm))
-                    when (state) {
-                        StepState.IN_PROGRESS -> PrimaryButton("Sitzung öffnen", callbacks.onOpenSession, Modifier.fillMaxWidth().testTag("plan_open_session"), icon = FocusIcons.Clock)
-                        StepState.NEEDS_REVIEW -> PrimaryButton("Ergebnis bewerten", callbacks.onReview, Modifier.fillMaxWidth().testTag("plan_review"), icon = FocusIcons.Check)
-                        else -> PrimaryButton("Schritt ${index + 1} starten", callbacks.onStart, Modifier.fillMaxWidth().testTag("mission_start_step"), enabled = canStart, icon = FocusIcons.PlayFilled)
-                    }
-                }
+                CurrentStepCard(index, total, step, state, spoken, tone, canStart, callbacks, anchor)
             } else {
-                FocusCard(
-                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) { stateDescription = spoken; contentDescription = "Schritt ${index + 1} von $total: ${step.title}, ${step.durationMinutes} Minuten, $spoken" },
-                    color = if (state == StepState.COMPLETED) FocusPalette.Surface else FocusPalette.Surface.copy(alpha = 0.7f),
-                    contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                step.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (state == StepState.COMPLETED) FontWeight.Bold else FontWeight.ExtraBold),
-                                color = if (state == StepState.COMPLETED) FocusPalette.GraphiteSoft else FocusPalette.Graphite, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                            if (step.task.isNotBlank() && state != StepState.COMPLETED) Text(step.task, style = MaterialTheme.typography.bodySmall, color = FocusPalette.GraphiteSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        Spacer(Modifier.width(Spacing.xs))
-                        Text(if (state == StepState.COMPLETED) "Erledigt" else "${step.durationMinutes} Min.", style = MaterialTheme.typography.labelMedium, color = if (state == StepState.COMPLETED) FocusPalette.GreenInk else FocusPalette.GraphiteSoft)
-                    }
-                }
+                RecedingStepCard(index, total, step, state, spoken, recede, opened, onToggle)
             }
         }
     }
 }
+
+/**
+ * PWA `#aiPlanSteps .mission-step-active`: a warm light card that fades into the Mission tint,
+ * a Mission-colored border and ambient light, the gradient number tile, the green "Aktueller
+ * Schritt" pill (restrained green: this is the active state), the dark duration pill, the tools,
+ * the optional "Warum dieser Schritt?" disclosure and the Mission-gradient start action.
+ */
+@Composable
+private fun CurrentStepCard(
+    index: Int,
+    total: Int,
+    step: MissionStep,
+    state: StepState,
+    spoken: String,
+    tone: MissionTone,
+    canStart: Boolean,
+    callbacks: PlanCallbacks,
+    anchor: LaunchAnchor?,
+) {
+    val shape = RoundedCornerShape(26.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 300.dp
+        val tile = if (compact) 46.dp else 52.dp
+        Column(
+            Modifier.fillMaxWidth()
+                .ambientGlow(tone.accentStrong, DepthLevel.PRIMARY, intensity = 0.55f)
+                .depthShadow(DepthLevel.PRIMARY, shape, tint = tone.base)
+                .clip(shape)
+                .background(Brush.verticalGradient(0f to CurrentCardTop, 0.55f to CurrentCardTop, 1f to tone.tint))
+                .border(BorderStroke(1.5.dp, lerpColor(FocusPalette.Outline, tone.accentStrong, 0.42f)), shape)
+                .padding(if (compact) 16.dp else 18.dp)
+                .testTag("plan_current_step"),
+        ) {
+            Column(Modifier.semantics(mergeDescendants = true) { stateDescription = spoken; contentDescription = "Schritt ${index + 1} von $total: ${step.title}, ${step.durationMinutes} Minuten, $spoken" }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(state, tone)
+                    Spacer(Modifier.weight(1f).widthIn(min = Spacing.xs))
+                    Row(
+                        Modifier.heightIn(min = 30.dp).clip(Radii.pill).background(tone.base).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(FocusIcons.Clock, null, tint = tone.accent, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("${step.durationMinutes} Min.", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold), color = Color.White, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Gradient number tile: the launch source of a Mission Session.
+                    Box(
+                        Modifier.size(tile)
+                            .then(if (anchor == null) Modifier else Modifier.onGloballyPositioned { c -> val b = c.boundsInRoot(); anchor.center = b.center; anchor.size = b.width })
+                            .depthShadow(DepthLevel.INTERACTIVE, Radii.md, tint = tone.base)
+                            .clip(Radii.md)
+                            .background(Brush.linearGradient(listOf(tone.accentStrong, tone.base), start = Offset(0f, 0f), end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("${index + 1}", style = MaterialTheme.typography.headlineSmall.copy(fontSize = if (compact) 20.sp else 22.sp, fontWeight = FontWeight.Black), color = Color.White)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when (state) {
+                                StepState.IN_PROGRESS -> "LÄUFT GERADE"
+                                StepState.NEEDS_REVIEW -> "ERGEBNIS OFFEN"
+                                else -> "SCHRITT ${index + 1} VON $total"
+                            },
+                            style = LabelType.Kicker.copy(letterSpacing = 0.06.em), color = tone.ink,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(step.title, style = MaterialTheme.typography.titleLarge.copy(fontSize = if (compact) 20.sp else 22.sp, fontWeight = FontWeight.Black, lineHeight = 1.16.em, letterSpacing = (-0.025).em), color = FocusPalette.Graphite)
+                    }
+                }
+                if (step.task.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(step.task, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 1.5.em), color = StepTaskInk)
+                }
+            }
+            if (step.requiredTools.isNotEmpty()) {
+                // PWA `mp-tools` ("Du brauchst"): the Worker's tools for this step, text only.
+                Spacer(Modifier.height(12.dp))
+                Column(Modifier.semantics(mergeDescendants = true) {}.testTag("plan_step_tools")) {
+                    Text("Du brauchst", style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.ExtraBold), color = ToolLabelInk)
+                    Spacer(Modifier.height(6.dp))
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        step.requiredTools.forEach {
+                            Text(
+                                it, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp), color = ToolInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clip(Radii.pill).background(ToolSurface).border(BorderStroke(1.dp, FocusPalette.Outline), Radii.pill).padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            val reason = step.reason.trim()
+            if (reason.isNotEmpty() && reason != step.task.trim()) StepWhy(reason, tone)
+            Spacer(Modifier.height(16.dp))
+            when (state) {
+                StepState.IN_PROGRESS -> MissionButton("Sitzung öffnen", callbacks.onOpenSession, tone, Modifier.fillMaxWidth().testTag("plan_open_session"), icon = FocusIcons.Clock)
+                StepState.NEEDS_REVIEW -> MissionButton("Ergebnis bewerten", callbacks.onReview, tone, Modifier.fillMaxWidth().testTag("plan_review"), icon = FocusIcons.Check)
+                else -> MissionButton("Schritt ${index + 1} starten", callbacks.onStart, tone, Modifier.fillMaxWidth().testTag("mission_start_step"), enabled = canStart, icon = FocusIcons.PlayFilled)
+            }
+        }
+    }
+}
+
+/** PWA `.mp-active-chip`: green with a live dot only for the active state; review is a neutral tint. */
+@Composable
+private fun StatusPill(state: StepState, tone: MissionTone) {
+    val active = state != StepState.NEEDS_REVIEW
+    Row(
+        Modifier.heightIn(min = 28.dp).clip(Radii.pill).background(if (active) FocusPalette.GreenTint else tone.tint).padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (active) {
+            Box(Modifier.size(13.dp).clip(CircleShape).background(FocusPalette.GreenInk.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(LiveDot))
+            }
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            when (state) {
+                StepState.IN_PROGRESS -> "Läuft gerade"
+                StepState.NEEDS_REVIEW -> "Ergebnis offen"
+                else -> "Aktueller Schritt"
+            },
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.ExtraBold),
+            color = if (active) FocusPalette.GreenInk else tone.ink, maxLines = 1,
+        )
+    }
+}
+
+/** PWA `.mp-step-why`: a quiet disclosure inside the current step; the text expands smoothly. */
+@Composable
+private fun StepWhy(reason: String, tone: MissionTone) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val motion = LocalMotion.current
+    val chevron by animateFloatAsState(if (open) 180f else 0f, tween(motion.fast, easing = Easings.Standard), label = "whyChevron")
+    Column(
+        Modifier.padding(top = 12.dp).fillMaxWidth().clip(Radii.md).background(Color.White.copy(alpha = 0.72f)).border(BorderStroke(1.dp, FocusPalette.Outline), Radii.md)
+            .testTag("plan_step_why"),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = TouchTarget.min).clickable(role = Role.Button, onClickLabel = if (open) "Begründung ausblenden" else "Begründung anzeigen") { open = !open }
+                .semantics { stateDescription = if (open) "geöffnet" else "geschlossen" }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(FocusIcons.Sparkle, null, tint = tone.ink, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Warum dieser Schritt?", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold), color = tone.ink, modifier = Modifier.weight(1f))
+            Icon(FocusIcons.ChevronDown, null, tint = tone.ink, modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = chevron })
+        }
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(motion.expand, easing = Easings.Standard), expandFrom = Alignment.Top) + fadeIn(tween(motion.expand, delayMillis = if (motion.travel) motion.instant else 0)),
+            exit = shrinkVertically(tween(motion.fast, easing = Easings.Exit), shrinkTowards = Alignment.Top) + fadeOut(tween(motion.fast)),
+        ) {
+            Text(reason, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, lineHeight = 1.5.em), color = StepTaskInk, modifier = Modifier.padding(start = 36.dp, end = 12.dp, bottom = 12.dp))
+        }
+    }
+}
+
+/**
+ * Completed and future steps. Completed: readable, never blurred. Future: recede by distance
+ * (alpha, scale, a small offset towards the current step and, on capable tiers, a restrained
+ * blur); a tap opens one future step sharp with its full task and reason (PWA `expanded`).
+ * Depth changes settle with the plan's easing; the blur itself is a draw effect only.
+ */
+@Composable
+private fun RecedingStepCard(
+    index: Int,
+    total: Int,
+    step: MissionStep,
+    state: StepState,
+    spoken: String,
+    recede: RecedeStyle,
+    opened: Boolean,
+    onToggle: () -> Unit,
+) {
+    val motion = LocalMotion.current
+    val spec = tween<Float>(motion.normal, easing = Easings.Settle)
+    val alpha by animateFloatAsState(recede.alpha, spec, label = "recedeAlpha")
+    val scale by animateFloatAsState(recede.scale, spec, label = "recedeScale")
+    val offset by animateFloatAsState(recede.offsetY.value, spec, label = "recedeOffset")
+    val completed = state == StepState.COMPLETED
+    val future = state == StepState.UPCOMING
+    val reason = step.reason.trim().takeIf { it.isNotEmpty() && it != step.task.trim() }
+    FocusCard(
+        Modifier.fillMaxWidth()
+            .graphicsLayer {
+                this.alpha = alpha
+                scaleX = scale
+                scaleY = scale
+                translationY = offset.dp.toPx()
+            }
+            .then(if (recede.blur.value > 0f) Modifier.blur(recede.blur, BlurredEdgeTreatment.Unbounded) else Modifier)
+            .then(if (future) Modifier.animateContentSize(tween(motion.expand, easing = Easings.Standard)) else Modifier)
+            .semantics(mergeDescendants = true) {
+                stateDescription = if (future) (if (opened) "$spoken, aufgeklappt" else "$spoken, zugeklappt") else spoken
+                contentDescription = "Schritt ${index + 1} von $total: ${step.title}, ${step.durationMinutes} Minuten, $spoken"
+            }
+            .testTag("plan_step_card_$index"),
+        color = if (completed) FocusPalette.Surface else FocusPalette.Surface.copy(alpha = 0.86f),
+        depth = if (completed) DepthLevel.SUPPORTING else if (opened) DepthLevel.INTERACTIVE else DepthLevel.SUPPORTING,
+        onClick = if (future) onToggle else null,
+        onClickLabel = if (future) (if (opened) "Schritt zuklappen" else "Schritt aufklappen") else null,
+        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    step.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (completed) FontWeight.Bold else FontWeight.ExtraBold),
+                    color = if (completed) FocusPalette.GraphiteSoft else FocusPalette.Graphite, maxLines = if (opened) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                )
+                if (step.task.isNotBlank() && !completed) {
+                    Text(step.task, style = MaterialTheme.typography.bodySmall, color = FocusPalette.GraphiteSoft, maxLines = if (opened) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (opened && reason != null) {
+                    Text(reason, style = MaterialTheme.typography.bodySmall, color = StepTaskInk, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+            Spacer(Modifier.width(Spacing.xs))
+            Text(
+                if (completed) "Erledigt" else "${step.durationMinutes} Min.",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (completed) FocusPalette.GreenInk else FocusPalette.GraphiteSoft,
+                modifier = Modifier.clip(Radii.pill).background(if (completed) CompletedPill else Color.Transparent).padding(horizontal = if (completed) 8.dp else 0.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+/** PWA plan card colors: `#FFFDF9` face, `#5C544D` task copy, `.mp-tool` chips, the live dot. */
+private val CurrentCardTop = Color(0xFFFFFDF9)
+private val StepTaskInk = Color(0xFF5C544D)
+private val ToolLabelInk = Color(0xFF8A8178)
+private val ToolInk = Color(0xFF3D3631)
+private val ToolSurface = Color(0xFFF3EEE4)
+private val LiveDot = Color(0xFF16A34A)
+private val CompletedPill = Color(0xFFE3F4EA)
 
 @Composable
 private fun WhyCard(text: String) {
@@ -412,7 +679,14 @@ private fun WhyCard(text: String) {
             }
             Icon(if (open) FocusIcons.ChevronDown else FocusIcons.ChevronRight, null, tint = FocusPalette.GraphiteSoft, modifier = Modifier.size(18.dp))
         }
-        if (open) Text(text, style = MaterialTheme.typography.bodySmall, color = FocusPalette.Graphite, modifier = Modifier.padding(top = Spacing.xs))
+        val motion = LocalMotion.current
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(motion.expand, easing = Easings.Standard), expandFrom = Alignment.Top) + fadeIn(tween(motion.expand)),
+            exit = shrinkVertically(tween(motion.fast, easing = Easings.Exit), shrinkTowards = Alignment.Top) + fadeOut(tween(motion.fast)),
+        ) {
+            Text(text, style = MaterialTheme.typography.bodySmall, color = FocusPalette.Graphite, modifier = Modifier.padding(top = Spacing.xs))
+        }
     }
 }
 

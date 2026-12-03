@@ -1,6 +1,18 @@
 package app.focusmodeplus.feature.quickfocus
 
 import androidx.compose.foundation.background
+import kotlinx.coroutines.launch
+import app.focusmodeplus.core.designsystem.theme.LocalMotion
+import app.focusmodeplus.core.designsystem.cosmic.launchSetupLayer
+import app.focusmodeplus.core.designsystem.cosmic.launchFaceLayer
+import app.focusmodeplus.core.designsystem.cosmic.LocalFocusLaunch
+import app.focusmodeplus.core.designsystem.cosmic.LaunchSource
+import app.focusmodeplus.core.designsystem.cosmic.LaunchOrigin
+import app.focusmodeplus.core.designsystem.cosmic.LaunchAnchor
+import app.focusmodeplus.core.designsystem.component.FocusSheet
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
@@ -71,6 +83,7 @@ import app.focusmodeplus.core.designsystem.theme.Radii
 import app.focusmodeplus.core.designsystem.theme.Spacing
 import app.focusmodeplus.core.designsystem.util.notificationRationale
 import app.focusmodeplus.core.designsystem.util.rememberNotificationPermissionRequest
+import app.focusmodeplus.core.domain.session.QuickFocusDuration
 import app.focusmodeplus.core.model.ProtectionMode
 
 data class QuickFocusActions(
@@ -115,9 +128,28 @@ fun QuickFocusScreen(
     onAllowNotifications: () -> Unit,
 ) {
     var showProtection by rememberSaveable { mutableStateOf(false) }
+    // v23 launch: the start tap arms the Cosmic Core transition from the dial, then starts the
+    // Session exactly as before (the ViewModel never waits for motion). A rejected start disarms.
+    val launch = LocalFocusLaunch.current
+    val reduced = LocalMotion.current.reduced
+    val anchor = remember { LaunchAnchor() }
+    val start = {
+        if (!state.starting && anchor.ready) {
+            launch?.arm(
+                LaunchSource(
+                    LaunchOrigin.QUICK, anchor.center, anchor.size, anchor.digitsCenter.takeIf { it.isSpecified } ?: anchor.center, anchor.digitsHeight,
+                    accent = FocusPalette.PurpleBright, energy = state.minutes / QuickFocusDuration.MAX.toFloat(),
+                ),
+                reduced,
+            )
+        }
+        onStart()
+    }
+    LaunchedEffect(state.error) { if (state.error != null) launch?.disarm() }
+    val setup = Modifier.launchSetupLayer(launch, LaunchOrigin.QUICK)
     ReadableWidth(Modifier.fillMaxSize().background(FocusPalette.Cream)) {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().testTag("quick_focus")) {
-            FocusTopBar(onBack = actions.onBack, modifier = Modifier.padding(horizontal = Spacing.xs))
+            FocusTopBar(onBack = actions.onBack, modifier = setup.padding(horizontal = Spacing.xs))
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Spacing.screenHorizontal),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -126,23 +158,27 @@ fun QuickFocusScreen(
                     "Richte deine Sitzung ein.",
                     style = MaterialTheme.typography.headlineLarge,
                     color = FocusPalette.Ink,
-                    modifier = Modifier.fillMaxWidth().semantics { heading() },
+                    modifier = setup.fillMaxWidth().semantics { heading() },
                 )
                 state.scheduleLabel?.let {
-                    Text("Geplanter Fokus · $it", style = MaterialTheme.typography.bodySmall, color = FocusPalette.Purple, modifier = Modifier.fillMaxWidth())
+                    Text("Geplanter Fokus · $it", style = MaterialTheme.typography.bodySmall, color = FocusPalette.Purple, modifier = setup.fillMaxWidth())
                 }
                 Spacer(Modifier.height(Spacing.lg))
-                DurationDial(state.minutes, onMinutes, Modifier.fillMaxWidth(0.82f), enabled = !state.starting)
+                DurationDial(
+                    state.minutes, onMinutes, Modifier.fillMaxWidth(0.82f).launchFaceLayer(launch, LaunchOrigin.QUICK), enabled = !state.starting,
+                    anchor = anchor,
+                    readoutAlpha = { if (launch?.attached == true && launch.source?.origin == LaunchOrigin.QUICK) 0f else 1f },
+                )
                 Spacer(Modifier.height(Spacing.lg))
                 Text(
                     "WORAN ARBEITEST DU?", style = LabelType.Kicker.copy(fontWeight = FontWeight.Black, letterSpacing = 0.035.em), color = FocusPalette.Graphite,
-                    modifier = Modifier.fillMaxWidth().semantics { heading() },
+                    modifier = setup.fillMaxWidth().semantics { heading() },
                 )
                 Spacer(Modifier.height(Spacing.sm))
                 OutlinedTextField(
                     value = state.task,
                     onValueChange = onTask,
-                    modifier = Modifier.fillMaxWidth().testTag("quick_task"),
+                    modifier = setup.fillMaxWidth().testTag("quick_task"),
                     placeholder = { Text("Hier eingeben…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(FocusIcons.Target, null, tint = FocusPalette.Purple) },
                     trailingIcon = { Icon(FocusIcons.Pencil, null, tint = FocusPalette.GraphiteSoft, modifier = Modifier.size(20.dp)) },
@@ -157,7 +193,7 @@ fun QuickFocusScreen(
                 )
                 Spacer(Modifier.height(Spacing.sm))
                 FocusCard(
-                    Modifier.fillMaxWidth().testTag("protection_row"),
+                    setup.fillMaxWidth().testTag("protection_row"),
                     onClick = { showProtection = true },
                     onClickLabel = "Fokus-Schutz einstellen",
                     contentPadding = PaddingValues(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
@@ -181,29 +217,34 @@ fun QuickFocusScreen(
                         Icon(FocusIcons.ChevronRight, null, tint = FocusPalette.GraphiteSoft)
                     }
                 }
-                when (state.notificationPrompt) {
-                    NotificationPrompt.ASK -> NotificationAsk(onAllowNotifications)
-                    NotificationPrompt.DENIED -> Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Benachrichtigungen deaktiviert – der Timer läuft trotzdem.", style = MaterialTheme.typography.bodySmall, color = FocusPalette.GraphiteSoft, modifier = Modifier.weight(1f))
-                        TextAction("Einstellungen", actions.onOpenPermissions)
+                Box(setup) {
+                    when (state.notificationPrompt) {
+                        NotificationPrompt.ASK -> NotificationAsk(onAllowNotifications)
+                        NotificationPrompt.DENIED -> Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Benachrichtigungen deaktiviert – der Timer läuft trotzdem.", style = MaterialTheme.typography.bodySmall, color = FocusPalette.GraphiteSoft, modifier = Modifier.weight(1f))
+                            TextAction("Einstellungen", actions.onOpenPermissions)
+                        }
+                        NotificationPrompt.NONE -> Unit
                     }
-                    NotificationPrompt.NONE -> Unit
                 }
                 state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = FocusPalette.Danger, modifier = Modifier.padding(top = Spacing.sm)) }
                 Spacer(Modifier.height(Spacing.md))
             }
             PrimaryButton(
                 "Fokus starten",
-                onStart,
-                Modifier.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal, vertical = Spacing.md).testTag("quick_start"),
+                start,
+                setup.fillMaxWidth().padding(horizontal = Spacing.screenHorizontal, vertical = Spacing.md).testTag("quick_start"),
                 enabled = !state.starting,
                 icon = FocusIcons.PlayFilled,
             )
         }
     }
     if (showProtection) {
-        ModalBottomSheet(onDismissRequest = { showProtection = false }, containerColor = FocusPalette.Surface) {
-            ProtectionSheet(state, onMode, actions) { showProtection = false }
+        // v23: the shared sheet; "Fertig" closes it with its reverse motion before it leaves composition.
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
+        FocusSheet(onDismissRequest = { showProtection = false }, sheetState = sheetState) {
+            ProtectionSheet(state, onMode, actions) { scope.launch { sheetState.hide() }.invokeOnCompletion { showProtection = false } }
         }
     }
 }

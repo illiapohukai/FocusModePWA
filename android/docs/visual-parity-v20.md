@@ -75,7 +75,7 @@ the operator, the dial ticks, light outcome counts on the aubergine hero) are si
 | Briefing "Noch unklar" | schedule warning + missing information | both, as a bulleted list | Done |
 | Briefing "Warum so?" | reason + "Brauchst du" + "Empfohlene Apps" chips | same chips (text only) | Done |
 | "So wurde der Plan erstellt" | user input / "Aus dem Material erkannt" or "Aus deinem Ziel erkannt" / Geschätzt; "AI-Erkennung: hoch/mittel/niedrig" | same groups and meter text; unreadable photo note | Done |
-| Plan current step | "Du brauchst" chips | chips on the aubergine step card | Done |
+| Plan current step | "Du brauchst" chips | chips on the aubergine step card (v23: replaced by the warm PWA Mission card, see [visual-motion-audit-v23.md](visual-motion-audit-v23.md)) | Done |
 | Rename | sheet with one field (80) | Material dialog, pencil in the top bar, "Der Plan und die bisherige Historie bleiben unverändert." | Adapted (dialog) |
 
 ### Settings and Daten & Backup
@@ -102,6 +102,10 @@ the operator, the dial ticks, light outcome counts on the aubergine hero) are si
 No animation gates any data write; deletion, export and import never wait for motion.
 
 ## Remaining visual gaps
+
+v23 update: depth, motion, the Plan current step, the Creation calendar and the Focus launch were
+reworked; see [visual-motion-audit-v23.md](visual-motion-audit-v23.md) and
+[motion-system-v23.md](motion-system-v23.md).
 
 Activity row rail is drawn per row (a hairline), not one continuous rail; chart bars do not
 stagger; the League preview and link are absent; the Plan route is vertical instead of the PWA

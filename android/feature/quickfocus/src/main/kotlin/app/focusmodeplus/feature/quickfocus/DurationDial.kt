@@ -1,5 +1,9 @@
 package app.focusmodeplus.feature.quickfocus
 
+import app.focusmodeplus.core.designsystem.cosmic.LaunchAnchor
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -61,7 +65,16 @@ import kotlin.math.sin
 private const val DISC = 0.9f
 
 @Composable
-fun DurationDial(minutes: Int, onMinutes: (Int) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun DurationDial(
+    minutes: Int,
+    onMinutes: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    /** v23 launch: records the face and readout geometry for the Cosmic Core transition. */
+    anchor: LaunchAnchor? = null,
+    /** v23 launch: the readout hides once the live Session timer has taken over the digits. */
+    readoutAlpha: () -> Float = { 1f },
+) {
     val current by rememberUpdatedState(minutes)
     fun apply(raw: Float) {
         var m = raw
@@ -80,6 +93,13 @@ fun DurationDial(minutes: Int, onMinutes: (Int) -> Unit, modifier: Modifier = Mo
         modifier
             .widthIn(max = 312.dp)
             .aspectRatio(1f)
+            .then(
+                if (anchor == null) Modifier else Modifier.onGloballyPositioned { c ->
+                    val b = c.boundsInRoot()
+                    anchor.center = b.center
+                    anchor.size = b.width * DISC
+                },
+            )
             .testTag("duration_dial")
             .semantics {
                 contentDescription = "Dauer"
@@ -169,7 +189,11 @@ fun DurationDial(minutes: Int, onMinutes: (Int) -> Unit, modifier: Modifier = Mo
             style = TimerType.Readout.copy(color = FocusPalette.Ink, textAlign = TextAlign.Center),
             maxLines = 1,
             autoSize = TextAutoSize.StepBased(minFontSize = TimerType.MinFitSize, maxFontSize = TimerType.Readout.fontSize),
-            modifier = Modifier.fillMaxWidth(0.52f).clearAndSetSemantics { },
+            onTextLayout = { r -> anchor?.digitsHeight = r.size.height.toFloat() },
+            modifier = Modifier.fillMaxWidth(0.52f)
+                .graphicsLayer { alpha = readoutAlpha() }
+                .then(if (anchor == null) Modifier else Modifier.onGloballyPositioned { c -> anchor.digitsCenter = c.boundsInRoot().center })
+                .clearAndSetSemantics { },
         )
     }
 }

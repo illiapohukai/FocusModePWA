@@ -1,5 +1,6 @@
 package app.focusmodeplus.feature.missions
 
+import app.focusmodeplus.core.designsystem.component.Reveal
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -247,13 +248,15 @@ fun MissionBriefingScreen(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Spacing.screenHorizontal).testTag("mission_briefing"),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
-                Column {
+                // v23: the Briefing reads in order (header, hero, route, open points, steps, source):
+                // a short staggered rise once per screen; reduced motion keeps a brief fade.
+                Reveal(0) { Column {
                     Text("Dein Plan ist bereit.", style = MaterialTheme.typography.headlineLarge, color = FocusPalette.Ink, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(Spacing.xs))
                     Text("Prüfe kurz, was erkannt wurde. Du kannst die Angaben vor dem Start noch ändern.", style = MaterialTheme.typography.bodyMedium, color = FocusPalette.GraphiteSoft)
-                }
+                } }
                 // Hero + key summary
-                AubergineSurface(Modifier.fillMaxWidth().testTag("briefing_hero"), tone = tone, contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 20.dp)) {
+                Reveal(1) { AubergineSurface(Modifier.fillMaxWidth().testTag("briefing_hero"), tone = tone, contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 20.dp), glow = true) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(FocusPalette.Green))
                         Spacer(Modifier.width(8.dp))
@@ -279,17 +282,18 @@ fun MissionBriefingScreen(
                         if (state.totalMinutes > 0) SummaryItem(formatTotal(state.totalMinutes), "geschätzt", Modifier.weight(1f))
                         difficultyLabel(plan.difficulty)?.let { SummaryItem(it, "Niveau", Modifier.weight(1f)) }
                     }
-                }
-                if (deadline != null) BriefingRoute(state, deadline)
+                } }
+                if (deadline != null) Reveal(2) { BriefingRoute(state, deadline) }
                 // PWA "Noch unklar": the schedule warning plus the Worker's `missingInformation`.
                 val unclear = listOfNotNull(plan.scheduleWarning) + plan.source.missingInformation
-                if (unclear.isNotEmpty()) {
+                if (unclear.isNotEmpty()) Reveal(3) {
                     FocusCard(Modifier.fillMaxWidth().testTag("briefing_unclear"), color = Color(0xFFFFF7EB), contentPadding = PaddingValues(Spacing.md)) {
                         Text("Noch unklar", style = MaterialTheme.typography.titleSmall, color = FocusPalette.AmberInk, modifier = Modifier.semantics { heading() })
                         unclear.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = FocusPalette.Graphite) }
                         Text("Ergänze es über „Angaben ändern“ oder passe den Plan später an.", style = MaterialTheme.typography.bodySmall, color = FocusPalette.GraphiteSoft)
                     }
                 }
+                Reveal(4) { Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Deine Sitzungen", style = MaterialTheme.typography.titleMedium, color = FocusPalette.Graphite, modifier = Modifier.weight(1f).semantics { heading() })
                     Text("${plan.steps.size} Schritte", style = MaterialTheme.typography.labelMedium, color = FocusPalette.GraphiteSoft)
@@ -304,7 +308,8 @@ fun MissionBriefingScreen(
                         Text(deadline?.let { "Bereit bis ${BRIEF_SHORT.format(it)}" } ?: "Mission abgeschlossen", style = MaterialTheme.typography.titleSmall, color = FocusPalette.Graphite)
                     }
                 }
-                SourceCard(state)
+                } }
+                Reveal(5) { SourceCard(state) }
                 if (state.limitReached) {
                     FocusCard(Modifier.fillMaxWidth().testTag("briefing_limit"), color = FocusPalette.PurpleTint, contentPadding = PaddingValues(Spacing.md)) {
                         Text("Zwei aktive Missionen erreicht", style = MaterialTheme.typography.titleSmall, color = FocusPalette.Graphite)

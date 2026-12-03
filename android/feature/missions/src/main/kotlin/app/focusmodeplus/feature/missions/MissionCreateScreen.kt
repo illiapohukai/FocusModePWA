@@ -1,5 +1,15 @@
 package app.focusmodeplus.feature.missions
 
+import app.focusmodeplus.core.designsystem.theme.LocalMotion
+import app.focusmodeplus.core.designsystem.theme.Easings
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -499,14 +509,19 @@ private fun ScheduleSection(state: CreateUiState, callbacks: CreateCallbacks) {
                         Icon(FocusIcons.Close, "Frist entfernen", tint = FocusPalette.GraphiteSoft, modifier = Modifier.size(16.dp))
                     }
                 } else {
-                    Icon(if (state.planner.expanded) FocusIcons.ChevronDown else FocusIcons.ChevronRight, null, tint = FocusPalette.GraphiteSoft, modifier = Modifier.size(18.dp))
+                    DisclosureChevron(state.planner.expanded)
                 }
             }
-            if (state.planner.expanded) {
-                Spacer(Modifier.height(Spacing.sm))
-                Planner(state, callbacks)
+            // v23: the planner opens and closes with the shared disclosure motion; its state (month,
+            // focused day, selection) lives in the ViewModel, so closing never loses it.
+            Disclosure(state.planner.expanded) {
+                Column {
+                    Spacer(Modifier.height(Spacing.sm))
+                    Planner(state, callbacks)
+                }
             }
-            if (schedule.deadline != null) {
+            Disclosure(schedule.deadline != null) {
+              Column {
                 Spacer(Modifier.height(Spacing.md))
                 Route(state)
                 Spacer(Modifier.height(Spacing.sm))
@@ -531,6 +546,7 @@ private fun ScheduleSection(state: CreateUiState, callbacks: CreateCallbacks) {
                         }
                     }
                 }
+              }
             }
             state.validation.message?.let { msg ->
                 Spacer(Modifier.height(Spacing.sm))
@@ -564,6 +580,7 @@ private fun Planner(state: CreateUiState, callbacks: CreateCallbacks) {
             onNext = { callbacks.onShiftMonth(1) },
             previousEnabled = p.previousEnabled,
             selection = CalendarSelection(state.schedule.deadline, start),
+            numberSize = 34.dp,
         )
         Spacer(Modifier.height(Spacing.xs))
         Legend()
@@ -591,10 +608,19 @@ private fun Planner(state: CreateUiState, callbacks: CreateCallbacks) {
 
 @Composable
 private fun Legend() {
-    Row(Modifier.fillMaxWidth().semantics { contentDescription = "" }, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    // Decorative key (every day already speaks its own state); it wraps at compact widths.
+    FlowRow(
+        Modifier.fillMaxWidth().clearAndSetSemantics { },
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         LegendItem(FocusPalette.Purple, "Neue Frist", filled = true)
+        LegendItem(FocusPalette.Purple, "Start", filled = false)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(width = 16.dp, height = 8.dp).clip(Radii.pill).background(FocusPalette.PurpleTint))
+            Spacer(Modifier.width(4.dp))
+            Text("Vorbereitung", style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = FocusPalette.GraphiteSoft)
+        }
         LegendItem(FocusPalette.GraphiteSoft, "Mission-Frist", filled = true, square = true)
-        LegendItem(FocusPalette.GraphiteSoft, "Start", filled = false)
     }
 }
 
@@ -648,9 +674,15 @@ private fun Rhythm(state: CreateUiState, callbacks: CreateCallbacks) {
             Text("Lernrhythmus anpassen", style = MaterialTheme.typography.titleSmall, color = FocusPalette.Graphite)
             Text(summary, style = MaterialTheme.typography.bodySmall, color = FocusPalette.GraphiteSoft)
         }
-        Icon(if (state.rhythmOpen) FocusIcons.ChevronDown else FocusIcons.ChevronRight, null, tint = FocusPalette.GraphiteSoft, modifier = Modifier.size(18.dp))
+        DisclosureChevron(state.rhythmOpen)
     }
-    if (!state.rhythmOpen) return
+    Disclosure(state.rhythmOpen) { Column { RhythmOptions(state, callbacks) } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RhythmOptions(state: CreateUiState, callbacks: CreateCallbacks) {
+    val s = state.schedule
     Spacer(Modifier.height(Spacing.xs))
     Text("An welchen Tagen kannst du lernen?", style = MaterialTheme.typography.labelMedium, color = FocusPalette.Graphite)
     Spacer(Modifier.height(6.dp))
@@ -673,6 +705,32 @@ private fun Rhythm(state: CreateUiState, callbacks: CreateCallbacks) {
         MissionSchedule.SESSION_MINUTES.forEach { m -> SmallChip("$m Min.", s.preferredSessionMinutes == m, "minutes_$m") { callbacks.onSessionMinutes(m) } }
         SmallChip("AI wählt", s.preferredSessionMinutes == null, "minutes_auto") { callbacks.onSessionMinutes(null) }
     }
+}
+
+/**
+ * v23 shared disclosure for the Creation form: the container grows to its content while the
+ * content fades in a beat later (PWA `mpRevealV178`); closing shrinks and fades quickly. Reduced
+ * motion keeps short fades without the size travel. Only draw/size animate; the owning state
+ * changes at once, so a quick second tap simply reverses the motion.
+ */
+@Composable
+private fun Disclosure(visible: Boolean, content: @Composable () -> Unit) {
+    val motion = LocalMotion.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (motion.travel) expandVertically(tween(motion.expand, easing = Easings.Standard), expandFrom = Alignment.Top) + fadeIn(tween(motion.reveal, delayMillis = motion.instant))
+        else fadeIn(tween(motion.expand)),
+        exit = if (motion.travel) shrinkVertically(tween(motion.normal, easing = Easings.Exit), shrinkTowards = Alignment.Top) + fadeOut(tween(motion.fast))
+        else fadeOut(tween(motion.fast)),
+    ) { content() }
+}
+
+/** A chevron that turns (right → down) instead of swapping icons. */
+@Composable
+private fun DisclosureChevron(open: Boolean) {
+    val motion = LocalMotion.current
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(motion.fast, easing = Easings.Standard), label = "chevron")
+    Icon(FocusIcons.ChevronRight, null, tint = FocusPalette.GraphiteSoft, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = turn })
 }
 
 @Composable

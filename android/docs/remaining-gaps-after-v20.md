@@ -17,6 +17,19 @@ commercial feature**, **genuine unfinished parity item**.
 | Fokus-Rhythmus and Insights with TalkBack | bar-by-bar reading order, selection announcements, large-font reflow on real fonts |
 | Everything already listed in [device-smoke-test.md](device-smoke-test.md) | no physical device or working emulator was available (see v18.1 performance notes) |
 
+### v23 visual depth & motion (device validation)
+
+| Item | Why a device is needed |
+|---|---|
+| Step blur (`Modifier.blur`, API 31+) on HIGH and BALANCED | real GPU cost and appearance; overdraw while scrolling a long plan |
+| Aubergine-tinted shadows and Mission glow | colored shadows apply from API 28; softness differs by GPU and display |
+| Focus launch frame pacing (1.26 s) | no frame rate was measured; Robolectric renders frames on the host, not the device |
+| Pixel operator sharpness | real screen densities and scaling |
+| TalkBack on the plan, calendar and Plus | real announcements; semantics are tested in Robolectric only |
+| Landscape plan and Creation on phones | only tablet and compact portrait were rendered |
+
+The checklist is [device-visual-validation-v23.md](device-visual-validation-v23.md).
+
 ## Platform limitation
 
 | Item | Note |
@@ -83,3 +96,6 @@ foreground-service declaration review).
 | "Als Hauptmission festlegen" | Android selects the primary Mission through the carousel page instead of an explicit action. |
 | Side-by-side PWA rendering | v20 compared against PWA stylesheets and renderers; the PWA was not re-rendered next to the new Android screens. |
 | Instrumented / emulator tests, formatting check in CI | still none; the JVM suite and Lint are the CI gates. |
+| v23: Home Mission card "Starten" | starts the step directly without arming the Focus launch (no source anchor on the card), so Focus enters with the short fallback fade. Deferred. |
+| v23: step desaturation | the PWA also applies `saturate(.88/.76)` to receding steps; Android uses alpha only (no per-card color filter). |
+| v23: app-flow screenshot timing | `AppFlowTest` screenshots taken right after a Quick Focus start may catch the end of the launch instead of the settled Focus screen. |

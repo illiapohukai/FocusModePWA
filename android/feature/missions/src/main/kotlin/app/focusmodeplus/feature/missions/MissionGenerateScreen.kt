@@ -1,5 +1,8 @@
 package app.focusmodeplus.feature.missions
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
@@ -163,10 +166,29 @@ fun MissionGenerateScreen(state: GenerateUiState, onCancel: () -> Unit, onSucces
                 verticalArrangement = Arrangement.Center,
             ) {
                 BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val artWidth = (maxWidth * 0.34f).coerceIn(100.dp, 136.dp)
-                    Box(Modifier.width(artWidth).aspectRatio(266f / 358f), contentAlignment = Alignment.Center) {
+                    // v23: whole-pixel multiples of the sprite frame (sharp pixel art), on a soft stage.
+                    val density = LocalDensity.current
+                    val windowHeight = LocalWindowInfo.current.containerSize.height
+                    val heightBudget = if (windowHeight > 0) (windowHeight * 0.42f).toInt() else Int.MAX_VALUE
+                    val artPx = OperatorScale.widthPx(constraints.maxWidth, density.density, heightBudget)
+                    val artWidth = with(density) { artPx.toDp() }
+                    val artHeight = with(density) { OperatorScale.heightPx(artPx).toDp() }
+                    Box(Modifier.size(artWidth, artHeight), contentAlignment = Alignment.Center) {
                         Canvas(Modifier.requiredSize(artWidth * 1.5f).clearAndSetSemantics { }) {
-                            drawCircle(Brush.radialGradient(listOf(Color(0x1F7C3AED), Color(0x0D7C3AED), Color.Transparent)), radius = size.minDimension / 2f, center = Offset(size.width / 2f, size.height * 0.54f))
+                            val c = Offset(size.width / 2f, size.height * 0.54f)
+                            drawCircle(Brush.radialGradient(listOf(Color(0x1F7C3AED), Color(0x0D7C3AED), Color.Transparent), center = c, radius = size.minDimension / 2f), radius = size.minDimension / 2f, center = c)
+                            // Stage: a warm floor light and a soft aubergine contact shadow under the operator.
+                            val floorY = size.height / 2f + artHeight.toPx() * 0.47f
+                            val floorW = artWidth.toPx() * 1.15f
+                            drawOval(
+                                Brush.radialGradient(listOf(Color.White.copy(alpha = 0.75f), Color.Transparent), center = Offset(size.width / 2f, floorY), radius = floorW / 2f),
+                                topLeft = Offset(size.width / 2f - floorW / 2f, floorY - floorW * 0.13f), size = Size(floorW, floorW * 0.26f),
+                            )
+                            val shadowW = artWidth.toPx() * 0.62f
+                            drawOval(
+                                Brush.radialGradient(listOf(FocusPalette.Shadow.copy(alpha = 0.16f), Color.Transparent), center = Offset(size.width / 2f, floorY), radius = shadowW / 2f),
+                                topLeft = Offset(size.width / 2f - shadowW / 2f, floorY - shadowW * 0.09f), size = Size(shadowW, shadowW * 0.18f),
+                            )
                         }
                         MissionOperatorArt(succeeded = success, reducedMotion = reduced, onSuccessShown = onSuccessShown, modifier = Modifier.fillMaxSize())
                     }

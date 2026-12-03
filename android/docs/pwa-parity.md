@@ -1,4 +1,4 @@
-# PWA ↔ Android parity (v20, v21 account addendum)
+# PWA ↔ Android parity (v20, v21 account addendum, v23 motion addendum)
 
 The PWA (repository root, v17.17) is the reference for product behavior. This file tracks every
 material difference. The full v20 audit with every screen, workflow and status is
@@ -6,6 +6,27 @@ material difference. The full v20 audit with every screen, workflow and status i
 (and [visual-parity-v18.1.md](visual-parity-v18.1.md) for unchanged screens); open items are in
 [remaining-gaps-after-v20.md](remaining-gaps-after-v20.md); the Mission slice is described in
 [missions-v19.md](missions-v19.md).
+
+## v23 visual depth & motion addendum
+
+Full audit: [visual-motion-audit-v23.md](visual-motion-audit-v23.md); system:
+[motion-system-v23.md](motion-system-v23.md). Verified on the JVM and in Robolectric screenshots
+only; device rendering is pending ([device-visual-validation-v23.md](device-visual-validation-v23.md)).
+
+| Area | Android v23 | PWA reference | Status |
+|---|---|---|---|
+| Plus in the bottom navigation | raised 16 dp above the capsule in its own frame, never clipped; one sheet; focus return | `.fm-nav-plus-btn`, `openPlusSheet`/`closePlusSheet` | Matched |
+| Mission Plan current step | warm Mission card, pills, gradient tile, tools, "Warum dieser Schritt?", gradient start | image A, `mp-step-why`, `.mission-active-start` | Matched |
+| Future/completed steps | alpha, scale, offset; blur on HIGH/BALANCED only, none with reduced motion | `mission-depth-near/far/before/after` | Native equivalent (no `saturate()`) |
+| Creation planner open/close | expand + fade; fade only with reduced motion | `mgPlannerIn` | Native equivalent |
+| Calendar range | continuous band, start ring, filled deadline, today, existing deadlines, spoken states | `is-range-start/end`, `is-in-range`, `is-start`, `is-deadline` | Matched |
+| Calendar month change | slide ±w/5 + fade | re-render | Native equivalent |
+| Generation operator | whole-multiple pixel scale, floor light | pixel sprite stage | Matched |
+| Quick Focus → Cosmic Core | 1260 ms coordinated launch (300 ms reduced); live timer glides, no replica | `animateQuickFocusLaunch` | Matched |
+| Mission Focus → Cosmic Core | same launch from the step tile, timer fades in | `animateFocusEnter` (no launch) | Intentional difference (extension) |
+| Home depth | only the single-Mission hero glows | hero-led Home | Matched |
+| Focus → Result | fade + scale settle | screen fade | Native equivalent |
+| Home Mission card "Starten" launch | short fallback fade | — | Deferred |
 
 ## Implemented
 

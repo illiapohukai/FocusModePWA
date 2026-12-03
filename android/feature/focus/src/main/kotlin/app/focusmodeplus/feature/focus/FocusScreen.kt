@@ -2,6 +2,24 @@ package app.focusmodeplus.feature.focus
 
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
+import app.focusmodeplus.core.designsystem.cosmic.launchWashLayer
+import app.focusmodeplus.core.designsystem.cosmic.launchTimerLayer
+import app.focusmodeplus.core.designsystem.cosmic.launchMetaLayer
+import app.focusmodeplus.core.designsystem.cosmic.launchCoreLayer
+import app.focusmodeplus.core.designsystem.cosmic.drawLaunchMatter
+import app.focusmodeplus.core.designsystem.cosmic.LocalFocusLaunch
+import app.focusmodeplus.core.designsystem.cosmic.LaunchTimeline
+import app.focusmodeplus.core.designsystem.cosmic.LaunchOrigin
+import app.focusmodeplus.core.designsystem.component.FocusSheet
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,11 +49,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -123,8 +139,26 @@ fun FocusScreen(
     onSaveRecovered: () -> Unit,
     onDiscardRecovered: () -> Unit,
 ) {
+    // v23 launch: continue a launch armed by Quick Focus or the Mission Plan only for a freshly
+    // started Session of the same kind; anything else (recovery, an older Session) gets a short fade.
+    val launch = LocalFocusLaunch.current
+    val launchActive = launch?.active == true
+    LaunchedEffect(state.phase, state.freshStart, launchActive) {
+        if (launch == null || !launch.active || launch.attached || launch.declined) return@LaunchedEffect
+        when (state.phase) {
+            FocusPhase.RUNNING -> {
+                val origin = launch.source?.origin
+                val matches = (origin == LaunchOrigin.MISSION) == state.missionSession
+                if (state.freshStart && matches) launch.attach() else launch.decline()
+            }
+            FocusPhase.FROZEN, FocusPhase.ENDED -> launch.decline()
+            FocusPhase.LOADING -> Unit
+        }
+    }
     CosmicTheme {
-        Box(Modifier.fillMaxSize().then(SessionBackground).testTag("focus_screen")) {
+        Box(Modifier.fillMaxSize().testTag("focus_screen")) {
+            // The environment is its own layer so the launch can wash it in under a bright Core.
+            Box(Modifier.matchParentSize().launchWashLayer(launch).then(SessionBackground))
             when (state.phase) {
                 FocusPhase.RUNNING -> RunningContent(state, onRequestEnd)
                 FocusPhase.FROZEN -> RecoveryContent(state, onResume, onSaveRecovered, onDiscardRecovered)
@@ -132,12 +166,10 @@ fun FocusScreen(
             }
         }
         state.endSheet?.let { sheet ->
-            ModalBottomSheet(
-                onDismissRequest = onDismissEnd,
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = FocusPalette.AubergineMid,
-                contentColor = FocusPalette.Starlight,
-            ) { EndSheet(sheet, onSelectNote, onConfirmEnd, onDiscard, onEmergency, onDismissEnd) }
+            // v23: the shared sheet (soft aubergine dim, vertical rise) in the Session's aubergine.
+            FocusSheet(onDismissRequest = onDismissEnd, containerColor = FocusPalette.AubergineMid, contentColor = FocusPalette.Starlight) {
+                EndSheet(sheet, onSelectNote, onConfirmEnd, onDiscard, onEmergency, onDismissEnd)
+            }
         }
     }
 }
@@ -160,15 +192,17 @@ private fun RunningContent(state: FocusUiState, onRequestEnd: () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val reduced = LocalMotion.current.reduced
     val coreFraction = if (landscape) 0.62f else 0.6f
+    // v23 launch: the Session details reveal last (header, badge, task, end action), in order.
+    val launch = LocalFocusLaunch.current
     if (landscape) {
         Row(Modifier.fillMaxSize().safeDrawingPadding().padding(Spacing.md)) {
             Scene(state.timerText, state.timerDescription, state.protectionMode, reduced, coreFraction, landscape = true, Modifier.weight(1f).fillMaxHeight())
             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = Spacing.md), verticalArrangement = Arrangement.Center) {
-                Header(state.headline, state.modeLabel, state.stepLabel, state.plannedMinutes)
+                Header(state.headline, state.modeLabel, state.stepLabel, state.plannedMinutes, Modifier.launchMetaLayer(launch, 0))
                 Spacer(Modifier.height(Spacing.md))
-                TaskCard(state.task, state.monitoringLabel, state.stepLabel)
+                TaskCard(state.task, state.monitoringLabel, state.stepLabel, Modifier.launchMetaLayer(launch, 2))
                 Spacer(Modifier.height(Spacing.md))
-                EndButton(onRequestEnd, Modifier.fillMaxWidth())
+                EndButton(onRequestEnd, Modifier.launchMetaLayer(launch, 3).fillMaxWidth())
             }
         }
     } else {
@@ -176,11 +210,11 @@ private fun RunningContent(state: FocusUiState, onRequestEnd: () -> Unit) {
             Modifier.fillMaxSize().safeDrawingPadding().padding(start = 18.dp, end = 18.dp, top = Spacing.md, bottom = 13.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Header(state.headline, state.modeLabel, state.stepLabel, state.plannedMinutes)
+            Header(state.headline, state.modeLabel, state.stepLabel, state.plannedMinutes, Modifier.launchMetaLayer(launch, 0))
             Scene(state.timerText, state.timerDescription, state.protectionMode, reduced, coreFraction, landscape = false, Modifier.weight(1f).fillMaxWidth())
-            TaskCard(state.task, state.monitoringLabel, state.stepLabel)
+            TaskCard(state.task, state.monitoringLabel, state.stepLabel, Modifier.launchMetaLayer(launch, 2))
             Spacer(Modifier.height(11.dp))
-            EndButton(onRequestEnd, Modifier.widthIn(max = 560.dp).fillMaxWidth())
+            EndButton(onRequestEnd, Modifier.launchMetaLayer(launch, 3).widthIn(max = 560.dp).fillMaxWidth())
         }
     }
 }
@@ -199,25 +233,43 @@ private fun Scene(
     landscape: Boolean,
     modifier: Modifier,
 ) {
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+    val launch = LocalFocusLaunch.current
+    // Root geometry of the scene for the launch (a plain holder: recording it never recomposes).
+    val bounds = remember { arrayOf(Rect.Zero) }
+    var timerHeight by remember { mutableFloatStateOf(0f) }
+    val sceneCenter = { if (bounds[0].isEmpty) Offset.Unspecified else bounds[0].center }
+    // The timer shadow is for the dark environment; while the digits still sit on the source it is off.
+    val settled by remember(launch) { derivedStateOf { launch == null || !launch.active || launch.declined || launch.elapsedMs >= LaunchTimeline.HANDOFF_MS } }
+    BoxWithConstraints(modifier.onGloballyPositioned { bounds[0] = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
         val diameter = minOf(maxWidth, maxHeight) * coreFraction
-        CosmicCore(Modifier.fillMaxSize(), animate = true, reducedMotion = reduced, coreFraction = coreFraction)
+        CosmicCore(Modifier.fillMaxSize().launchCoreLayer(launch, sceneCenter), animate = true, reducedMotion = reduced, coreFraction = coreFraction)
+        if (launch != null) {
+            Spacer(
+                Modifier.fillMaxSize().drawBehind {
+                    if (launch.active) drawLaunchMatter(launch, bounds[0].topLeft.takeIf { !bounds[0].isEmpty } ?: Offset.Unspecified, size.minDimension * coreFraction / 2f)
+                },
+            )
+        }
         BasicText(
             timerText,
-            style = (if (landscape) TimerType.Compact else TimerType.Live).copy(color = FocusPalette.Starlight, textAlign = TextAlign.Center, shadow = TimerShadow),
+            style = (if (landscape) TimerType.Compact else TimerType.Live).copy(color = FocusPalette.Starlight, textAlign = TextAlign.Center, shadow = if (settled) TimerShadow else null),
             maxLines = 1,
             autoSize = TextAutoSize.StepBased(minFontSize = TimerType.MinFitSize, maxFontSize = if (landscape) TimerType.Compact.fontSize else TimerType.Live.fontSize),
-            modifier = Modifier.width(diameter * 0.86f).testTag("focus_timer").clearAndSetSemantics { contentDescription = timerDescription },
+            onTextLayout = { timerHeight = it.size.height.toFloat() },
+            // Ink → starlight while the digits leave the cream setup (draw phase only).
+            color = if (launch == null) null else ColorProducer { lerp(FocusPalette.Ink, FocusPalette.Starlight, launch.frame().digitsLight) },
+            modifier = Modifier.width(diameter * 0.86f).launchTimerLayer(launch, sceneCenter) { timerHeight }
+                .testTag("focus_timer").clearAndSetSemantics { contentDescription = timerDescription },
         )
-        ProtectionBadge(mode, Modifier.align(Alignment.BottomCenter).padding(bottom = Spacing.xs))
+        ProtectionBadge(mode, Modifier.align(Alignment.BottomCenter).padding(bottom = Spacing.xs).launchMetaLayer(launch, 1))
     }
 }
 
 private val TimerShadow = Shadow(color = Color(0xEB030512), offset = Offset(0f, 4f), blurRadius = 24f)
 
 @Composable
-private fun Header(headline: String, modeLabel: String, stepLabel: String?, plannedMinutes: Int) {
-    Column(Modifier.fillMaxWidth().widthIn(max = 560.dp)) {
+private fun Header(headline: String, modeLabel: String, stepLabel: String?, plannedMinutes: Int, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().widthIn(max = 560.dp)) {
         Text("FOKUS-SITZUNG", style = LabelType.Kicker.copy(fontWeight = FontWeight.Black, letterSpacing = 0.17.em), color = Color(0xFFA78BFA))
         Spacer(Modifier.height(Spacing.xxs))
         Text(
@@ -270,9 +322,9 @@ private fun ProtectionBadge(mode: ProtectionMode, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun TaskCard(task: String, monitoringLabel: String?, stepLabel: String?) {
+private fun TaskCard(task: String, monitoringLabel: String?, stepLabel: String?, modifier: Modifier = Modifier) {
     Column(
-        Modifier.widthIn(max = 560.dp).fillMaxWidth()
+        modifier.widthIn(max = 560.dp).fillMaxWidth()
             .shadow(14.dp, Radii.session, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = FocusPalette.PurpleBright.copy(alpha = 0.18f))
             .clip(Radii.session)
             .background(FocusPalette.SpaceMid.copy(alpha = 0.55f))

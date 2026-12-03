@@ -50,6 +50,35 @@ internal object OperatorSheet {
     val EXIT_TO_SUCCESS: List<Int?> = listOf(0, 2, 1, 0, 4, 5, 5, null, null, 5, 4, 1, 1, 0, 3, 3)
 }
 
+/**
+ * v23 operator scale: the sprites are pixel art (one sheet pixel per art pixel, drawn with
+ * [FilterQuality.None]), so they stay sharp only at whole multiples of the frame in device pixels.
+ * The art aims at half the content width (156–224 dp), takes the nearest whole multiple that
+ * still fits 62 % of the width and the height budget, and only on screens too small for even one
+ * whole frame falls back to a fitted (fractional) size.
+ */
+internal object OperatorScale {
+    const val MIN_DP = 156f
+    const val MAX_DP = 224f
+    const val MAX_WIDTH_SHARE = 0.62f
+
+    /** The art width in device pixels; its height is width × FRAME_H / FRAME_W. */
+    fun widthPx(maxWidthPx: Int, density: Float, maxHeightPx: Int): Int {
+        val desired = (maxWidthPx / density * 0.5f).coerceIn(MIN_DP, MAX_DP) * density
+        val limitW = maxWidthPx * MAX_WIDTH_SHARE
+        val limitH = maxHeightPx.toFloat()
+        var k = kotlin.math.max(1, kotlin.math.round(desired / OperatorSheet.FRAME_W).toInt())
+        while (k > 1 && (k * OperatorSheet.FRAME_W > limitW || k * OperatorSheet.FRAME_H > limitH)) k--
+        if (k * OperatorSheet.FRAME_W <= limitW && k * OperatorSheet.FRAME_H <= limitH) return k * OperatorSheet.FRAME_W
+        return kotlin.math.min(limitW, limitH * OperatorSheet.FRAME_W / OperatorSheet.FRAME_H).toInt().coerceAtLeast(1)
+    }
+
+    /** True when every art pixel maps to a whole square of device pixels. */
+    fun isCrisp(widthPx: Int): Boolean = widthPx % OperatorSheet.FRAME_W == 0
+
+    fun heightPx(widthPx: Int): Int = widthPx * OperatorSheet.FRAME_H / OperatorSheet.FRAME_W
+}
+
 /** The visual phase of one run (PWA `MissionOperator` states). */
 internal enum class OperatorSegment { WORK, SUCCESS, HOLD, DONE }
 

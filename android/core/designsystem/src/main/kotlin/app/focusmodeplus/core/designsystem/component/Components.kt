@@ -1,6 +1,14 @@
 package app.focusmodeplus.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import app.focusmodeplus.core.designsystem.theme.DepthLevel
+import app.focusmodeplus.core.designsystem.theme.ambientGlow
+import app.focusmodeplus.core.designsystem.theme.depthShadow
+import app.focusmodeplus.core.designsystem.theme.pressScale
+import app.focusmodeplus.core.designsystem.theme.rememberPressScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,7 +60,6 @@ import androidx.compose.ui.unit.sp
 import app.focusmodeplus.core.designsystem.theme.LabelType
 import kotlin.math.max
 import app.focusmodeplus.core.designsystem.icon.FocusIcons
-import app.focusmodeplus.core.designsystem.theme.Elevation
 import app.focusmodeplus.core.designsystem.theme.FocusPalette
 import app.focusmodeplus.core.designsystem.theme.MissionTone
 import app.focusmodeplus.core.designsystem.theme.MissionTones
@@ -60,25 +67,35 @@ import app.focusmodeplus.core.designsystem.theme.Radii
 import app.focusmodeplus.core.designsystem.theme.Spacing
 import app.focusmodeplus.core.designsystem.theme.TouchTarget
 
-/** Dimensional rounded card on cream: soft aubergine-tinted shadow, hairline border. */
+/**
+ * Dimensional rounded card on cream: soft aubergine-tinted shadow, hairline border.
+ *
+ * v23 depth: a card is a supporting surface ([DepthLevel.SUPPORTING]) unless it is tappable, then
+ * it is [DepthLevel.INTERACTIVE] and compresses slightly while pressed. [depth] overrides the level.
+ */
 @Composable
 fun FocusCard(
     modifier: Modifier = Modifier,
     shape: Shape = Radii.lg,
     color: Color = FocusPalette.Surface,
-    elevation: Dp = Elevation.card,
+    /** Null: [DepthLevel.INTERACTIVE] when [onClick] is set, else [DepthLevel.SUPPORTING]. */
+    depth: DepthLevel? = null,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     contentPadding: PaddingValues = PaddingValues(Spacing.lg),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val level = depth ?: if (onClick != null) DepthLevel.INTERACTIVE else DepthLevel.SUPPORTING
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressScale(interaction, level, enabled = onClick != null)
     Column(
         modifier
-            .shadow(elevation, shape, ambientColor = FocusPalette.Shadow.copy(alpha = 0.10f), spotColor = FocusPalette.Shadow.copy(alpha = 0.16f))
+            .then(if (onClick != null) Modifier.pressScale(press) else Modifier)
+            .depthShadow(level, shape)
             .clip(shape)
             .background(color)
             .border(BorderStroke(1.dp, FocusPalette.Outline), shape)
-            .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(interaction, LocalIndication.current, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier)
             .padding(contentPadding),
         content = content,
     )
@@ -95,12 +112,18 @@ fun AubergineSurface(
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     contentPadding: PaddingValues = PaddingValues(Spacing.lg),
+    /** v23: a low-alpha Mission-colored light pool beneath the surface (the active Mission hero only). */
+    glow: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = Radii.xl
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressScale(interaction, DepthLevel.PRIMARY, enabled = onClick != null)
     Column(
         modifier
-            .shadow(Elevation.raised, shape, ambientColor = tone.base.copy(alpha = 0.25f), spotColor = tone.base.copy(alpha = 0.35f))
+            .then(if (onClick != null) Modifier.pressScale(press) else Modifier)
+            .then(if (glow) Modifier.ambientGlow(tone.accentStrong, DepthLevel.PRIMARY, intensity = 0.55f) else Modifier)
+            .depthShadow(DepthLevel.PRIMARY, shape, tint = tone.base)
             .clip(shape)
             .background(Brush.linearGradient(listOf(tone.base, tone.mid, tone.deep)))
             .drawBehind {
@@ -111,7 +134,7 @@ fun AubergineSurface(
                 drawRect(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.24f), Color.Transparent), center = Offset(w * 0.5f, h * 1.18f), radius = max(w, h) * 0.7f))
             }
             .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)), shape)
-            .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(interaction, LocalIndication.current, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier)
             .padding(contentPadding),
         content = content,
     )
@@ -128,13 +151,16 @@ fun PrimaryButton(
     val shape = Radii.button
     val brush = if (enabled) Brush.horizontalGradient(0f to FocusPalette.PurpleBright, 0.6f to FocusPalette.Purple, 1f to FocusPalette.PurpleDeep)
     else Brush.linearGradient(listOf(FocusPalette.OutlineStrong, FocusPalette.OutlineStrong))
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressScale(interaction, DepthLevel.PRIMARY, enabled = enabled)
     Row(
         modifier
             .heightIn(min = TouchTarget.primaryButtonHeight)
+            .pressScale(press)
             .shadow(if (enabled) 12.dp else 0.dp, shape, ambientColor = FocusPalette.Purple.copy(alpha = 0.3f), spotColor = FocusPalette.Purple.copy(alpha = 0.36f))
             .clip(shape)
             .background(brush)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(interaction, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = Spacing.xl, vertical = Spacing.sm),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -146,6 +172,50 @@ fun PrimaryButton(
         Text(text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), color = if (enabled) Color.White else FocusPalette.GraphiteSoft)
     }
 }
+
+/**
+ * The Mission identity action (PWA `.mission-active-start`): a gradient from the Mission's strong
+ * accent into its deep base, a shadow in the Mission tone and a press compression. Used for the
+ * current step's start action; every stable Mission tone keeps white text readable (≥ 4.5:1 on
+ * the darker two thirds where the label sits).
+ */
+@Composable
+fun MissionButton(
+    text: String,
+    onClick: () -> Unit,
+    tone: MissionTone,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+) {
+    val shape = Radii.md // PWA 18 px
+    val brush = if (enabled) Brush.linearGradient(0f to tone.accentStrong, 0.52f to lerpColor(tone.accentStrong, tone.base, 0.55f), 0.92f to tone.base)
+    else Brush.linearGradient(listOf(FocusPalette.OutlineStrong, FocusPalette.OutlineStrong))
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressScale(interaction, DepthLevel.PRIMARY, enabled = enabled)
+    Row(
+        modifier
+            .heightIn(min = 56.dp)
+            .pressScale(press)
+            .depthShadow(if (enabled) DepthLevel.PRIMARY else DepthLevel.ENVIRONMENT, shape, tint = tone.base)
+            .clip(shape)
+            .background(brush)
+            .drawBehind { drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), endY = size.height * 0.5f)) }
+            .clickable(interaction, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(Spacing.xs))
+        }
+        Text(text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.5.sp), color = if (enabled) Color.White else FocusPalette.GraphiteSoft)
+    }
+}
+
+/** Linear color mix (sRGB), for gradient stops between two identity tones. */
+fun lerpColor(a: Color, b: Color, t: Float): Color = androidx.compose.ui.graphics.lerp(a, b, t.coerceIn(0f, 1f))
 
 @Composable
 fun SecondaryButton(

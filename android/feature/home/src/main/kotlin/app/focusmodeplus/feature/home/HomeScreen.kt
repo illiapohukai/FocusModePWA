@@ -261,7 +261,7 @@ private fun MissionSection(state: HomeUiState, actions: HomeActions, onStartStep
     when (state.mode) {
         HomeMissionMode.FIRST_TIME -> FirstTimeHero(actions)
         HomeMissionMode.RETURNING_EMPTY -> ReturningEmpty(actions)
-        HomeMissionMode.ONE -> state.missions.firstOrNull()?.let { MissionHero(it, actions, onStartStep, Modifier.fillMaxWidth().testTag("home_mission")) }
+        HomeMissionMode.ONE -> state.missions.firstOrNull()?.let { MissionHero(it, actions, onStartStep, Modifier.fillMaxWidth().testTag("home_mission"), glow = true) }
         HomeMissionMode.TWO -> MissionCarousel(state.missions, actions, onStartStep)
     }
 }
@@ -319,10 +319,12 @@ private fun ReturningEmpty(actions: HomeActions) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MissionHero(mission: MissionCard, actions: HomeActions, onStartStep: (String, String) -> Unit, modifier: Modifier) {
+private fun MissionHero(mission: MissionCard, actions: HomeActions, onStartStep: (String, String) -> Unit, modifier: Modifier, glow: Boolean = false) {
     val tone = MissionTones.of(mission.theme)
+    // v23 Home depth: the one active Mission is the primary surface and carries the only ambient
+    // Mission light on Home; carousel pages (clipped by the pager) and supporting cards do not glow.
     AubergineSurface(
-        modifier, tone = tone, onClick = { actions.onOpenMission(mission.missionId) }, onClickLabel = "Mission ${mission.title} öffnen",
+        modifier, tone = tone, onClick = { actions.onOpenMission(mission.missionId) }, onClickLabel = "Mission ${mission.title} öffnen", glow = glow,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp),
     ) {
         HeroKicker(if (mission.primary) "Hauptmission" else "Aktive Mission", mission.stepLabel, tone.accent)
