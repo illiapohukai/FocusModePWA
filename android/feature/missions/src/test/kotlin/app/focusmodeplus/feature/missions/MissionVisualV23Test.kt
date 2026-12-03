@@ -91,10 +91,13 @@ class MissionVisualV23Test {
         rule.setContent { FocusModeTheme { MissionPlanScreen(planState(), {}, PlanCallbacks()) } }
         rule.onNodeWithTag("mission_detail").performScrollToNode(hasTestTag("plan_step_why"))
         rule.onNodeWithText("Warum dieser Schritt?").assertIsDisplayed().performClick()
-        rule.onNodeWithText("Die Glykolyse ist die Grundlage für alle weiteren Schritte.").assertIsDisplayed()
+        // The reason opens below the row (which may sit at the bottom edge): bring it into view.
+        val reason = "Die Glykolyse ist die Grundlage für alle weiteren Schritte."
+        rule.onNodeWithTag("mission_detail").performScrollToNode(androidx.compose.ui.test.hasText(reason))
+        rule.onNodeWithText(reason).assertIsDisplayed()
         shot("v23_plan_why_open")
         rule.onNodeWithText("Warum dieser Schritt?").performClick()
-        rule.onNodeWithText("Die Glykolyse ist die Grundlage für alle weiteren Schritte.").assertDoesNotExist()
+        rule.onNodeWithText(reason).assertDoesNotExist()
     }
 
     @Test fun aFutureStepOpensSharpWithItsReason() {
